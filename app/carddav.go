@@ -387,7 +387,13 @@ func (a *App) GetCustomOAuthAccounts() ([]LinkedAccountInfo, error) {
 	return result, nil
 }
 
-// LinkAccountContactSource creates a contact source linked to an existing email account
+// LinkAccountContactSource creates a contact source linked to an existing email account.
+//
+// Idempotent: when the account already has a linked source, the existing
+// source is returned with no error instead of creating a duplicate. The
+// post-add hook panel and the auto-link on account add both route through
+// here, so a second link attempt (e.g. the user clicks "Set up contacts"
+// after the account was already auto-linked) is a harmless no-op.
 func (a *App) LinkAccountContactSource(accountID string, name string, syncInterval int) (*carddav.Source, error) {
 	log := logging.WithComponent("app")
 
@@ -420,10 +426,17 @@ func (a *App) LinkAccountContactSource(accountID string, name string, syncInterv
 		return nil, fmt.Errorf("unsupported provider for contacts: %s", provider)
 	}
 
-	// Check if account is already linked
+	// Check if account is already linked: return the existing source
+	// instead of erroring so callers can link unconditionally. There is
+	// no UNIQUE constraint on contact_sources.account_id, so this
+	// pre-check is what keeps a second link from creating a duplicate.
 	existing, _ := a.carddavStore.GetSourceByAccountID(accountID)
 	if existing != nil {
-		return nil, fmt.Errorf("account already has a contact source linked")
+		log.Info().
+			Str("sourceID", existing.ID).
+			Str("accountID", accountID).
+			Msg("Account already has a contact source linked, returning existing source")
+		return existing, nil
 	}
 
 	// Create the source config
@@ -442,7 +455,9 @@ func (a *App) LinkAccountContactSource(accountID string, name string, syncInterv
 	}
 
 	// Trigger initial sync
-	go a.carddavSyncer.SyncSource(source.ID)
+	if a.carddavSyncer != nil {
+		go a.carddavSyncer.SyncSource(source.ID)
+	}
 
 	log.Info().
 		Str("sourceID", source.ID).
@@ -451,6 +466,96 @@ func (a *App) LinkAccountContactSource(accountID string, name string, syncInterv
 		Msg("Contact source linked to email account")
 
 	return source, nil
+}
+
+// AutoLinkAccountContactSource links a mail account as a contact source
+// automatically when the account is added, so its contacts appear in the
+// contacts sidebar under ACCOUNTS (by email) without the user having to
+// open the contacts extension and link it by hand. Called best-effort from
+// CompleteOAuthAccountSetup after the account's tokens are saved; a
+// failure here must never fail account creation.
+//
+// Google-only: a Google sign-in grant already carries the People API read
+// scopes (contacts.readonly, contacts.other.readonly), so the linked
+// source syncs with the tokens saved at account add and no new consent is
+// needed. Microsoft mail tokens cannot call Graph (different audience —
+// see GetLinkedAccountsForContactSync and the note on MicrosoftProvider),
+// so a Microsoft account gets no auto-linked source; its contacts stay
+// available via the manual standalone contacts source (Graph-scoped
+// grant) instead of a source that could never sync.
+//
+// The created source is read-only (Writable stays false): write access
+// remains the separate incremental-consent step and is never requested
+// here, so the account-add consent surface is unchanged. No tokens are
+// stored under a contacts client config by this method.
+//
+// Idempotent: when a source already exists for the account, nothing is
+// created and (false, nil) is returned. Returns (true, nil) only when a
+// new source was created. Ineligible accounts (non-OAuth, non-Google, or
+// unknown provider) return (false, nil); unexpected store errors are
+// returned so the caller can log them.
+func (a *App) AutoLinkAccountContactSource(accountID, name string) (bool, error) {
+	log := logging.WithComponent("app")
+
+	// Best-effort by contract: when the contact stores are not wired
+	// (e.g. a minimal test App, or a host without contacts support),
+	// auto-link simply does not run instead of failing account creation.
+	if a.accountStore == nil || a.credStore == nil || a.carddavStore == nil {
+		log.Debug().Msg("Skipping contacts auto-link: contact stores not wired")
+		return false, nil
+	}
+
+	acc, err := a.accountStore.Get(accountID)
+	if err != nil {
+		return false, fmt.Errorf("failed to get account: %w", err)
+	}
+	if acc == nil {
+		return false, fmt.Errorf("account not found: %s", accountID)
+	}
+	if acc.AuthType != account.AuthOAuth2 {
+		log.Debug().Str("accountID", accountID).Msg("Skipping contacts auto-link: account is not OAuth")
+		return false, nil
+	}
+
+	provider, err := a.credStore.GetOAuthProvider(accountID)
+	if err != nil {
+		return false, fmt.Errorf("could not determine OAuth provider for account: %w", err)
+	}
+	if provider != "google" {
+		// Microsoft (and any other provider): the mail grant cannot back
+		// a contact sync, so do not create a source that could never sync.
+		log.Debug().
+			Str("accountID", accountID).
+			Str("provider", provider).
+			Msg("Skipping contacts auto-link: only Google mail accounts auto-link")
+		return false, nil
+	}
+
+	// Idempotency: never create a second source for the same account
+	// (re-add after removal gets a fresh account id, and account removal
+	// cascades the old source, but a repeated call for the same id must
+	// still be a no-op).
+	existing, err := a.carddavStore.GetSourceByAccountID(accountID)
+	if err != nil {
+		return false, fmt.Errorf("failed to check for existing contact source: %w", err)
+	}
+	if existing != nil {
+		log.Debug().
+			Str("accountID", accountID).
+			Str("sourceID", existing.ID).
+			Msg("Skipping contacts auto-link: account already has a contact source")
+		return false, nil
+	}
+
+	if _, err := a.LinkAccountContactSource(accountID, name, 60); err != nil {
+		return false, fmt.Errorf("failed to auto-link contact source: %w", err)
+	}
+
+	log.Info().
+		Str("accountID", accountID).
+		Str("provider", provider).
+		Msg("Auto-linked Google account as contact source")
+	return true, nil
 }
 
 // StartContactsOnlyOAuthFlow initiates OAuth flow for standalone contact source

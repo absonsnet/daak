@@ -272,6 +272,19 @@ func (a *App) CompleteOAuthAccountSetup(provider, email, accountName, displayNam
 	// Clear pending tokens
 	a.clearPendingOAuth()
 
+	// Auto-link Google accounts as a contact source so their contacts
+	// appear in the contacts sidebar without a manual step. Best-effort:
+	// a linking failure must never fail account creation — the manual
+	// link flow (Contacts settings / sidebar "Add account" row / the
+	// post-add hook panel) remains available. Microsoft accounts are
+	// skipped inside AutoLinkAccountContactSource: their mail tokens
+	// cannot call Graph, so no source is created for them.
+	if linked, err := a.AutoLinkAccountContactSource(acc.ID, accountName); err != nil {
+		log.Warn().Err(err).Str("accountID", acc.ID).Msg("Failed to auto-link account as contact source")
+	} else if linked {
+		log.Info().Str("accountID", acc.ID).Msg("Auto-linked account as Google contact source")
+	}
+
 	log.Info().
 		Str("accountID", acc.ID).
 		Str("email", email).
