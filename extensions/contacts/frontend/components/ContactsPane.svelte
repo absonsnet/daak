@@ -38,6 +38,11 @@
       }
     })
     unsubscribeChanged = EventsOn('contacts:changed', () => {
+      // A sync landing can also mean a new source exists (e.g. a Google
+      // account auto-linked at add time fires its initial sync): reload
+      // the source list too so the sidebar's ACCOUNTS section picks the
+      // account up without the pane having to remount.
+      void contactSourcesStore.load()
       void reloadContacts()
     })
   })

@@ -28,14 +28,19 @@
     busy = true
     error = null
     try {
-      // Link the account as a read-only CardDAV contact source. 60-minute
-      // sync interval matches the default for new sources; a future settings
-      // affordance may let the user override it.
-      await contactSourcesStore.linkAccount(accountId, accountName, 60)
-
-      // Enable the Contacts extension so the rail surfaces it.
+      // Enable the Contacts extension FIRST: the link call below is gated
+      // on the extension being enabled (the bridge returns silently with
+      // no source when it is disabled), so linking before enabling used
+      // to show a success toast while creating nothing.
       await SetExtensionEnabled('contacts', true)
       await refreshExtensionRegistry()
+
+      // Link the account as a read-only CardDAV contact source. 60-minute
+      // sync interval matches the default for new sources; a future settings
+      // affordance may let the user override it. Idempotent: when the
+      // account was already auto-linked at add time, this returns the
+      // existing source instead of erroring.
+      await contactSourcesStore.linkAccount(accountId, accountName, 60)
 
       done = true
       addToast({

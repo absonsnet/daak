@@ -172,9 +172,12 @@ type Contacts interface {
 
 	// LinkAccountSource creates a new contact source backed by an existing
 	// email account's OAuth tokens (used by the AccountContactsHookPanel
-	// after a user adds a Google or Microsoft account). Returns the new
-	// source's id. syncInterval is in minutes; 60 is the conventional
-	// default. Errors with ErrAccountNotFound when the account doesn't exist.
+	// after a user adds a Google or Microsoft account, and by the
+	// automatic link on account add). Returns the new source's id.
+	// Idempotent: when the account already has a linked source, the
+	// existing source's id is returned and no duplicate is created.
+	// syncInterval is in minutes; 60 is the conventional default. Errors
+	// with ErrAccountNotFound when the account doesn't exist.
 	LinkAccountSource(accountID, name string, syncInterval int) (string, error)
 
 	// SyncSource triggers an immediate sync against the given source.
