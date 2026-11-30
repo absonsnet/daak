@@ -404,3 +404,149 @@ func TestExpiryFromNow_MissingExpiryDefaultsToOneHour(t *testing.T) {
 		t.Errorf("ExpiryFromNow(300) = %v, want ~5m from now", got.Sub(before))
 	}
 }
+
+func testIDTokenWithoutEmail(t *testing.T) string {
+	t.Helper()
+	return base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"12345"}`)) + ".sig"
+}
+
+// TestUserinfoEndpointForProvider_ExtensionSlots is the regression test for
+// the contacts write-access loop: every extension OAuth slot carries a
+// suffixed provider name ("google-contacts", "microsoft-calendar", ...),
+// and the userinfo fallback used to match only the exact mail names
+// ("google"/"microsoft"). A grant whose ID token carried no email claim
+// therefore failed with "userinfo not supported", the incremental-consent
+// identity check refused to persist the tokens, and the user was sent back
+// to the provider's consent page on every retry.
+func TestUserinfoEndpointForProvider_ExtensionSlots(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider ProviderConfig
+		wantURL  string
+		wantErr  bool
+	}{
+		{"mail google", ProviderConfig{Name: "google"}, "https://www.googleapis.com/oauth2/v2/userinfo", false},
+		{"contacts google", ProviderConfig{Name: "google-contacts"}, "https://www.googleapis.com/oauth2/v2/userinfo", false},
+		{"calendar google", ProviderConfig{Name: "google-calendar"}, "https://www.googleapis.com/oauth2/v2/userinfo", false},
+		{"mail microsoft", ProviderConfig{Name: "microsoft"}, "https://graph.microsoft.com/v1.0/me", false},
+		{"contacts microsoft", ProviderConfig{Name: "microsoft-contacts"}, "https://graph.microsoft.com/v1.0/me", false},
+		{"calendar microsoft", ProviderConfig{Name: "microsoft-calendar"}, "https://graph.microsoft.com/v1.0/me", false},
+		{"custom endpoint wins", ProviderConfig{Name: "google-contacts", UserinfoEndpoint: "https://custom.example.com/userinfo"}, "https://custom.example.com/userinfo", false},
+		{"custom provider unsupported", ProviderConfig{Name: "custom"}, "", true},
+		{"unknown provider unsupported", ProviderConfig{Name: "unknown-foo"}, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := userinfoEndpointForProvider(tc.provider)
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("userinfoEndpointForProvider(%q) = %q, nil error; want error", tc.provider.Name, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("userinfoEndpointForProvider(%q) error: %v", tc.provider.Name, err)
+			}
+			if got != tc.wantURL {
+				t.Errorf("userinfoEndpointForProvider(%q) = %q, want %q", tc.provider.Name, got, tc.wantURL)
+			}
+		})
+	}
+}
+
+// TestGetUserEmail_ExtensionProviderFallsBackToUserinfo proves the wiring
+// end to end: with an ID token that carries no email claim, getUserEmail
+// for a "google-contacts" provider still resolves the email from the
+// userinfo endpoint (the package-var override stands in for Google's), and
+// for a "microsoft-contacts" provider it reads the Graph "mail" field.
+// Before the fix both cases failed with "userinfo not supported for
+// provider" because the fallback matched only the exact mail names.
+func TestGetUserEmail_ExtensionProviderFallsBackToUserinfo(t *testing.T) {
+	m := NewManager()
+	idToken := testIDTokenWithoutEmail(t)
+
+	t.Run("google-contacts resolves userinfo by provider family", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if got := r.Header.Get("Authorization"); got != "Bearer access-123" {
+				t.Errorf("Authorization header = %q, want %q", got, "Bearer access-123")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"email":"someone@example.com"}`)
+		}))
+		defer srv.Close()
+
+		// Point the shipped Google userinfo URL at the test server; the
+		// provider carries NO per-provider UserinfoEndpoint, so the name
+		// based resolution is what routes the call.
+		old := googleUserinfoURL
+		googleUserinfoURL = srv.URL
+		defer func() { googleUserinfoURL = old }()
+
+		email, err := m.getUserEmail(
+			ProviderConfig{Name: "google-contacts"},
+			&TokenResponse{AccessToken: "access-123", IDToken: idToken},
+		)
+		if err != nil {
+			t.Fatalf("getUserEmail(google-contacts) error: %v", err)
+		}
+		if email != "someone@example.com" {
+			t.Errorf("getUserEmail(google-contacts) = %q, want %q", email, "someone@example.com")
+		}
+	})
+
+	t.Run("microsoft-contacts reads mail field", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"mail":"ms@example.com"}`)
+		}))
+		defer srv.Close()
+
+		old := microsoftUserinfoURL
+		microsoftUserinfoURL = srv.URL
+		defer func() { microsoftUserinfoURL = old }()
+
+		email, err := m.getUserEmail(
+			ProviderConfig{Name: "microsoft-contacts"},
+			&TokenResponse{AccessToken: "access-123", IDToken: idToken},
+		)
+		if err != nil {
+			t.Fatalf("getUserEmail(microsoft-contacts) error: %v", err)
+		}
+		if email != "ms@example.com" {
+			t.Errorf("getUserEmail(microsoft-contacts) = %q, want %q", email, "ms@example.com")
+		}
+	})
+
+	t.Run("id token email still wins over userinfo", func(t *testing.T) {
+		idWithEmail := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
+			base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"12345","email":"idtoken@example.com"}`)) + ".sig"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("userinfo must not be called when the ID token carries email")
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"email":"userinfo@example.com"}`)
+		}))
+		defer srv.Close()
+
+		email, err := m.getUserEmail(
+			ProviderConfig{Name: "google-contacts", UserinfoEndpoint: srv.URL},
+			&TokenResponse{AccessToken: "access-123", IDToken: idWithEmail},
+		)
+		if err != nil {
+			t.Fatalf("getUserEmail error: %v", err)
+		}
+		if email != "idtoken@example.com" {
+			t.Errorf("getUserEmail = %q, want %q", email, "idtoken@example.com")
+		}
+	})
+
+	t.Run("unsupported provider still errors", func(t *testing.T) {
+		_, err := m.getUserEmail(
+			ProviderConfig{Name: "custom"},
+			&TokenResponse{AccessToken: "access-123", IDToken: idToken},
+		)
+		if err == nil {
+			t.Error("getUserEmail(custom) = nil error, want error")
+		}
+	})
+}
