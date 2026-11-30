@@ -457,6 +457,38 @@ func (m *Manager) exchangeCode(provider ProviderConfig, code, codeVerifier strin
 	return &tokens, nil
 }
 
+// Well-known userinfo endpoints for the shipped providers. Package vars
+// (not consts) so tests can point them at a local server and prove the
+// extension-slot fallback end to end without live network.
+var (
+	googleUserinfoURL    = "https://www.googleapis.com/oauth2/v2/userinfo"
+	microsoftUserinfoURL = "https://graph.microsoft.com/v1.0/me"
+)
+
+// userinfoEndpointForProvider resolves the userinfo endpoint for a provider
+// config. Extension slots carry suffixed provider names ("google-contacts",
+// "microsoft-calendar", ...) but authenticate against the same provider's
+// userinfo endpoint as mail, so the match is on provider family (prefix),
+// not the exact mail name. An exact "google"/"microsoft" match left every
+// extension flow without a fallback: when the ID token carried no email
+// claim, getUserEmail failed with "userinfo not supported" and the
+// incremental-consent identity check (which must verify the grant before
+// persisting) refused the tokens — the user was sent back to the provider's
+// consent page on every retry while the source stayed read-only.
+func userinfoEndpointForProvider(provider ProviderConfig) (string, error) {
+	if provider.UserinfoEndpoint != "" {
+		return provider.UserinfoEndpoint, nil
+	}
+	switch {
+	case strings.HasPrefix(provider.Name, "google"):
+		return googleUserinfoURL, nil
+	case strings.HasPrefix(provider.Name, "microsoft"):
+		return microsoftUserinfoURL, nil
+	default:
+		return "", fmt.Errorf("userinfo not supported for provider: %s", provider.Name)
+	}
+}
+
 // getUserEmail extracts the user's email from ID token or calls userinfo endpoint
 func (m *Manager) getUserEmail(provider ProviderConfig, tokens *TokenResponse) (string, error) {
 	// Try to extract from ID token first (if present)
@@ -469,16 +501,9 @@ func (m *Manager) getUserEmail(provider ProviderConfig, tokens *TokenResponse) (
 
 	// Fall back to userinfo endpoint. Custom (OIDC-discovered) providers supply their
 	// own endpoint; shipped providers use their well-known URLs.
-	var userinfoURL string
-	switch {
-	case provider.UserinfoEndpoint != "":
-		userinfoURL = provider.UserinfoEndpoint
-	case provider.Name == "google":
-		userinfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
-	case provider.Name == "microsoft":
-		userinfoURL = "https://graph.microsoft.com/v1.0/me"
-	default:
-		return "", fmt.Errorf("userinfo not supported for provider: %s", provider.Name)
+	userinfoURL, err := userinfoEndpointForProvider(provider)
+	if err != nil {
+		return "", err
 	}
 
 	req, err := http.NewRequest("GET", userinfoURL, nil)
