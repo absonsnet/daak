@@ -375,6 +375,13 @@
   </provides>
 
   <releases>
+    <release version="0.8.3" date="2026-11-30">
+      <description>
+        <ul>
+          <li>Fixes the contacts write-access loop (a completed grant was rejected because the account check did not recognise the contacts-only sign-in) and adds Google accounts to the Contacts sidebar automatically when the mail account is added; also fixes the setup step silently doing nothing on a fresh install</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.2" date="2026-11-26">
       <description>
         <ul>

@@ -60,14 +60,14 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.2!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.3!</p>
 
-        <p>v0.8.2 fixes the macOS build and adds per-account contacts:</p>
+        <p>v0.8.3 fixes the contacts write-access loop and adds Google accounts to Contacts automatically:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>🔧 The macOS build is fixed — the notification code no longer references an iOS-only status the macOS SDK marks unavailable</li>
-          <li>👥 Contacts now has an Accounts section in the sidebar: click a linked Google or Microsoft account to see only that account's contacts</li>
-          <li>➕ Mail accounts can now be linked as contact sources from Contacts settings or the sidebar, and adding a contact to an account without write access yet offers the enable action right in the dialog</li>
+          <li>🔧 Enabling write access for a Google or Microsoft account no longer loops back to Google's pages — a completed grant is now saved and the account shows as writable</li>
+          <li>👥 Adding a Google mail account now adds it to the Contacts sidebar automatically, so its contacts appear under Accounts with no manual step</li>
+          <li>➕ Fixed the setup step silently doing nothing on a fresh install: "Set up contacts" now enables the Contacts extension first, so it actually creates the source</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>

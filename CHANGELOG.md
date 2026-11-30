@@ -1,5 +1,12 @@
 # CHANGELOG
 
+**v0.8.3 - 30-11-2026**
+---
+
+- Enabling write access for a Google/Microsoft account no longer loops back to Google's pages: the account check after granting access failed because the user-info lookup did not recognise the contacts-only sign-in — it now does, so a completed grant is saved and the account shows as writable
+- Adding a Google mail account now adds it to the Contacts sidebar automatically as a contact source, so its contacts appear under Accounts with no manual step; Microsoft accounts still need the manual link because their mail sign-in cannot be used for contacts
+- Fixed a silent failure in the setup step: on a fresh install, clicking "Set up contacts" showed success while creating no source because the contacts extension was still disabled — the step now enables the extension first
+
 **v0.8.2 - 26-11-2026**
 ---
 
