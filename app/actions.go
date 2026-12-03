@@ -1405,6 +1405,92 @@ func (a *App) EmptySpam(accountID, folderID string) error {
 	return a.DeletePermanently(ids)
 }
 
+// EmptyUnifiedResult reports the outcome of emptying a folder type across
+// all accounts.
+type EmptyUnifiedResult struct {
+	Deleted int                   `json:"deleted"` // messages permanently deleted in total
+	Emptied []string              `json:"emptied"` // emails of accounts whose folder was emptied (including ones already empty)
+	Failed  []EmptyUnifiedFailure `json:"failed"`  // accounts that could not be emptied
+}
+
+// EmptyUnifiedFailure records one account whose folder could not be emptied.
+type EmptyUnifiedFailure struct {
+	AccountID string `json:"accountId"`
+	Email     string `json:"email"`
+	Error     string `json:"error"`
+}
+
+// EmptyUnifiedFolder permanently deletes all messages in every account's
+// folder of the given type ("spam" or "trash"). It reuses the per-folder
+// path (validateEmptyFolder + GetAllIDsByFolder + DeletePermanently) for
+// each account, so the same type guard and delete mechanics apply. An
+// account with no folder of that type is skipped, not failed, and a
+// failure in one account never stops the others: failures are collected
+// in the result. A non-nil error is returned only when the folder type is
+// invalid or the accounts themselves cannot be listed.
+func (a *App) EmptyUnifiedFolder(folderType string) (EmptyUnifiedResult, error) {
+	result := EmptyUnifiedResult{
+		Emptied: []string{},
+		Failed:  []EmptyUnifiedFailure{},
+	}
+	var want folder.Type
+	switch folderType {
+	case "spam":
+		want = folder.TypeSpam
+	case "trash":
+		want = folder.TypeTrash
+	default:
+		return result, fmt.Errorf("invalid folder type %q: want \"spam\" or \"trash\"", folderType)
+	}
+
+	accounts, err := a.accountStore.List()
+	if err != nil {
+		return result, fmt.Errorf("failed to list accounts: %w", err)
+	}
+	for _, acc := range accounts {
+		email := acc.Email
+		if email == "" {
+			email = acc.ID
+		}
+		fail := func(err error) {
+			result.Failed = append(result.Failed, EmptyUnifiedFailure{
+				AccountID: acc.ID,
+				Email:     email,
+				Error:     err.Error(),
+			})
+		}
+		f, err := a.folderStore.GetByType(acc.ID, want)
+		if err != nil {
+			fail(err)
+			continue
+		}
+		if f == nil {
+			// No folder of this type on this account: skip, not a failure.
+			continue
+		}
+		if err := a.validateEmptyFolder(acc.ID, f.ID, want); err != nil {
+			fail(err)
+			continue
+		}
+		ids, err := a.messageStore.GetAllIDsByFolder(f.ID)
+		if err != nil {
+			fail(fmt.Errorf("failed to get messages in %s: %w", folderType, err))
+			continue
+		}
+		if len(ids) == 0 {
+			result.Emptied = append(result.Emptied, email)
+			continue
+		}
+		if err := a.DeletePermanently(ids); err != nil {
+			fail(err)
+			continue
+		}
+		result.Deleted += len(ids)
+		result.Emptied = append(result.Emptied, email)
+	}
+	return result, nil
+}
+
 // DeletePermanently permanently deletes messages
 func (a *App) DeletePermanently(messageIDs []string) error {
 	log := logging.WithComponent("app")
