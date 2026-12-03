@@ -319,7 +319,7 @@ jobs:
         with:
           name: flathub-manifest
           path: build/flatpak/flathub/net.absons.daak.yml
-          retention-days: 1
+          retention-days: 30
 
   build-flatpak:
     needs: update-manifest
@@ -407,10 +407,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - uses: actions/download-artifact@v7
-        with:
-          name: flathub-manifest
-          path: build/flatpak/flathub
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget
 
       - name: Commit updated manifest
         if: success()
@@ -419,6 +419,14 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git fetch origin main:main
           git checkout main
+          # Regenerate the manifest from the live release instead of
+          # downloading the flathub-manifest artifact: the artifact
+          # expires, so re-running this job after it expired failed with
+          # "Artifact not found for name: flathub-manifest" (v0.8.3).
+          # Regeneration runs after the checkout of main, so the file it
+          # rewrites is the one committed below — nothing clobbers it.
+          chmod +x build/flatpak/flathub/calculate-hashes.sh
+          ./build/flatpak/flathub/calculate-hashes.sh ${{ github.ref_name }} ${{ github.repository }}
           git add build/flatpak/flathub/net.absons.daak.yml
           git commit -m "${{ github.ref_name }} - Flathub submission" || echo "No changes to commit"
           git push origin main
