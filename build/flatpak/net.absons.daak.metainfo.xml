@@ -375,6 +375,13 @@
   </provides>
 
   <releases>
+    <release version="0.8.4" date="2026-12-03">
+      <description>
+        <ul>
+          <li>Empty Spam and Empty Trash move into the message-list toolbar, and now work for Unified Spam and Unified Trash too — confirming clears that folder in every account at once, and a failure in one account is reported instead of stopping the others</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.3" date="2026-11-30">
       <description>
         <ul>

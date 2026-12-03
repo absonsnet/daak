@@ -60,14 +60,14 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.3!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.4!</p>
 
-        <p>v0.8.3 fixes the contacts write-access loop and adds Google accounts to Contacts automatically:</p>
+        <p>v0.8.4 puts Empty Spam and Empty Trash in the message-list toolbar, and they now work for Unified folders too:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>🔧 Enabling write access for a Google or Microsoft account no longer loops back to Google's pages — a completed grant is now saved and the account shows as writable</li>
-          <li>👥 Adding a Google mail account now adds it to the Contacts sidebar automatically, so its contacts appear under Accounts with no manual step</li>
-          <li>➕ Fixed the setup step silently doing nothing on a fresh install: "Set up contacts" now enables the Contacts extension first, so it actually creates the source</li>
+          <li>🧹 Empty Spam and Empty Trash are now buttons in the message-list toolbar, next to the sort and filter buttons</li>
+          <li>📬 Empty Spam on Unified Spam clears every account's Spam folder at once; if one account fails, the others are still cleared and the failure is reported</li>
+          <li>🗑️ Empty Trash works the same way for Unified Trash</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>

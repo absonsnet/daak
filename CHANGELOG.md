@@ -1,5 +1,12 @@
 # CHANGELOG
 
+**v0.8.4 - 03-12-2026**
+---
+
+- Empty Spam and Empty Trash are now buttons in the message-list toolbar, next to the sort and filter buttons, instead of a separate bar below the toolbar
+- Empty Spam now works for Unified Spam too: confirming clears the Spam folder of every account at once, and if one account fails the others are still cleared and the failure is reported
+- Empty Trash works the same way for Unified Trash
+
 **v0.8.3 - 30-11-2026**
 ---
 
