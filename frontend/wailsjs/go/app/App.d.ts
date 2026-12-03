@@ -243,6 +243,7 @@ export function DownloadEncryptedAttachment(arg1:string,arg2:string,arg3:string)
 export function EmptySpam(arg1:string,arg2:string):Promise<void>;
 
 export function EmptyTrash(arg1:string,arg2:string):Promise<void>;
+export function EmptyUnifiedFolder(arg1:string):Promise<app.EmptyUnifiedResult>;
 
 export function FetchMessageBody(arg1:string):Promise<message.Message>;
 
