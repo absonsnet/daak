@@ -19,7 +19,7 @@
   import { cn } from '$lib/utils'
   import { Button } from '$lib/components/ui/button'
   // @ts-ignore - wailsjs bindings
-  import { GetConversations, GetConversationCount, SyncFolder, ForceSyncFolder, CancelFolderSync, SetMessageListSortOrder, GetUnifiedFolderConversations, GetUnifiedFolderCount, SearchConversations, SearchUnifiedFolder, GetSearchCount, GetSearchCountUnifiedFolder, GetFTSIndexStatus, IsFTSIndexing, Trash, DeletePermanently, EmptyTrash, EmptySpam, Undo, IMAPSearchFolder, FetchServerMessage, MarkAsRead, MarkAsUnread, Archive, Star, Unstar, MarkAsSpam, MarkAsNotSpam, MoveToFolder, GetAccounts, GetCategoryCounts, GetInboxTabDefault, MailMerge_ListQueue, MailMerge_SendUnsent, MailMerge_CancelQueuedItem, MailMerge_GetQueueStats, ListSendQueue, GetSendQueueStats, RetrySendQueueItem, DeleteSendQueueItem, GetPendingFlagChangeCount, RetryPendingFlagChanges } from '../../../../wailsjs/go/app/App'
+  import { GetConversations, GetConversationCount, SyncFolder, ForceSyncFolder, CancelFolderSync, SetMessageListSortOrder, GetUnifiedFolderConversations, GetUnifiedFolderCount, SearchConversations, SearchUnifiedFolder, GetSearchCount, GetSearchCountUnifiedFolder, GetFTSIndexStatus, IsFTSIndexing, Trash, DeletePermanently, EmptyTrash, EmptySpam, EmptyUnifiedFolder, Undo, IMAPSearchFolder, FetchServerMessage, MarkAsRead, MarkAsUnread, Archive, Star, Unstar, MarkAsSpam, MarkAsNotSpam, MoveToFolder, GetAccounts, GetCategoryCounts, GetInboxTabDefault, MailMerge_ListQueue, MailMerge_SendUnsent, MailMerge_CancelQueuedItem, MailMerge_GetQueueStats, ListSendQueue, GetSendQueueStats, RetrySendQueueItem, DeleteSendQueueItem, GetPendingFlagChangeCount, RetryPendingFlagChanges } from '../../../../wailsjs/go/app/App'
   import { toasts } from '$lib/stores/toast'
   import { _ } from '$lib/i18n'
   import { ConfirmDialog } from '$lib/components/ui/confirm-dialog'
@@ -2271,11 +2271,34 @@
     pendingDeleteIds = []
   }
 
+  // Unified empty: a partial failure is reported in the result, not as a
+  // thrown error. Toast the failed account emails; the other accounts were
+  // cleared. When nothing was cleared, say so.
+  function handleUnifiedEmptyResult(result: app.EmptyUnifiedResult, folder: 'trash' | 'spam') {
+    const failed = result?.failed ?? []
+    if (failed.length === 0) {
+      toasts.success($_(folder === 'trash' ? 'toast.trashEmptied' : 'toast.spamEmptied'))
+      return
+    }
+    const emails = failed.map((f) => f.email || f.accountId).join(', ')
+    const cleared = (result?.emptied ?? []).length > 0
+    if (folder === 'trash') {
+      toasts.error($_(cleared ? 'toast.failedToEmptyUnifiedTrashSome' : 'toast.failedToEmptyUnifiedTrashAll', { values: { emails } }))
+    } else {
+      toasts.error($_(cleared ? 'toast.failedToEmptyUnifiedSpamSome' : 'toast.failedToEmptyUnifiedSpamAll', { values: { emails } }))
+    }
+  }
+
   async function handleEmptyTrash() {
-    if (!accountId || !folderId) return
+    if (!folderId) return
     try {
-      await EmptyTrash(accountId, folderId)
-      toasts.success($_('toast.trashEmptied'))
+      if (isUnifiedView) {
+        handleUnifiedEmptyResult(await EmptyUnifiedFolder('trash'), 'trash')
+      } else {
+        if (!accountId) return
+        await EmptyTrash(accountId, folderId)
+        toasts.success($_('toast.trashEmptied'))
+      }
       handleActionComplete(true)
       clearChecked()
     } catch (err) {
@@ -2285,7 +2308,7 @@
     showEmptyTrashConfirm = false
   }
 
-  // Opens the confirm dialog matching the viewed folder (trash or spam bar)
+  // Opens the confirm dialog matching the viewed folder (trash or spam toolbar button)
   function requestEmptyFolder() {
     if (folderType === 'trash') {
       showEmptyTrashConfirm = true
@@ -2295,10 +2318,15 @@
   }
 
   async function handleEmptySpam() {
-    if (!accountId || !folderId) return
+    if (!folderId) return
     try {
-      await EmptySpam(accountId, folderId)
-      toasts.success($_('toast.spamEmptied'))
+      if (isUnifiedView) {
+        handleUnifiedEmptyResult(await EmptyUnifiedFolder('spam'), 'spam')
+      } else {
+        if (!accountId) return
+        await EmptySpam(accountId, folderId)
+        toasts.success($_('toast.spamEmptied'))
+      }
       handleActionComplete(true)
       clearChecked()
     } catch (err) {
@@ -2629,6 +2657,17 @@
           class="w-5 h-5 text-muted-foreground"
         />
       </button>
+      {#if (folderType === 'trash' || folderType === 'spam') && totalCount > 0 && !isSearchMode}
+        <Button
+          size="sm"
+          variant="outline"
+          class="text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/50 bg-muted/50"
+          onclick={requestEmptyFolder}
+        >
+          <Icon icon="mdi:delete-sweep-outline" class="w-4 h-4 mr-1.5" />
+          {folderType === 'trash' ? $_('messageList.emptyTrash') : $_('messageList.emptySpam')}
+        </Button>
+      {/if}
     </div>
     {/if}
     {/if}
@@ -2645,23 +2684,6 @@
         {filterLabel}
         <Icon icon="mdi:close" class="w-3 h-3" />
       </button>
-    </div>
-  {/if}
-
-  <!-- Empty Trash/Spam bar (only shown when viewing one account's trash or
-       spam folder with messages, not in search mode and never for a
-       unified view — emptying spans accounts and has no single target). -->
-  {#if !isUnifiedView && (folderType === 'trash' || folderType === 'spam') && totalCount > 0 && !isSearchMode}
-    <div class="flex items-center justify-end px-4 py-2 bg-muted/50 border-b border-border">
-      <Button
-        size="sm"
-        variant="outline"
-        class="text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/50 bg-muted/50"
-        onclick={requestEmptyFolder}
-      >
-        <Icon icon="mdi:delete-sweep-outline" class="w-4 h-4 mr-1.5" />
-        {folderType === 'trash' ? $_('messageList.emptyTrash') : $_('messageList.emptySpam')}
-      </Button>
     </div>
   {/if}
 
@@ -3160,7 +3182,7 @@
 <ConfirmDialog
   bind:open={showEmptyTrashConfirm}
   title={$_('dialog.emptyTrash')}
-  description={$_('dialog.emptyTrashDescription')}
+  description={isUnifiedView ? $_('dialog.emptyTrashDescriptionUnified') : $_('dialog.emptyTrashDescription')}
   confirmLabel={$_('dialog.confirmEmptyTrash')}
   variant="destructive"
   onConfirm={handleEmptyTrash}
@@ -3171,7 +3193,7 @@
 <ConfirmDialog
   bind:open={showEmptySpamConfirm}
   title={$_('dialog.emptySpam')}
-  description={$_('dialog.emptySpamDescription')}
+  description={isUnifiedView ? $_('dialog.emptySpamDescriptionUnified') : $_('dialog.emptySpamDescription')}
   confirmLabel={$_('dialog.confirmEmptySpam')}
   variant="destructive"
   onConfirm={handleEmptySpam}

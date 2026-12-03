@@ -442,6 +442,10 @@ export function EmptyTrash(arg1, arg2) {
   return window['go']['app']['App']['EmptyTrash'](arg1, arg2);
 }
 
+export function EmptyUnifiedFolder(arg1) {
+  return window['go']['app']['App']['EmptyUnifiedFolder'](arg1);
+}
+
 export function FetchMessageBody(arg1) {
   return window['go']['app']['App']['FetchMessageBody'](arg1);
 }
