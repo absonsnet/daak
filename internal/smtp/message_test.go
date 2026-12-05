@@ -1,6 +1,7 @@
 package smtp
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -201,6 +202,38 @@ func TestToRFC822_GeneratesMessageIDWhenUnset(t *testing.T) {
 	id1, id2 := messageIDHeader(t, first), messageIDHeader(t, second)
 	if id1 == "" || id2 == "" || id1 == id2 {
 		t.Fatalf("unassigned builds got ids %q and %q, want two distinct non-empty ids", id1, id2)
+	}
+}
+
+func TestToRFC822MessageIDUsesSenderDomain(t *testing.T) {
+	m := &ComposeMessage{
+		From:     Address{Name: "Test", Address: "user@Example.com"},
+		To:       []Address{{Address: "to@example.org"}},
+		Subject:  "hi",
+		TextBody: "body",
+	}
+	raw, err := m.ToRFC822()
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`(?m)^Message-ID: <[0-9a-f-]{36}@example\.com>\r?$`)
+	if !re.Match(raw) {
+		t.Errorf("Message-ID does not use sender domain:\n%s", raw)
+	}
+}
+
+func TestDomainFromEmail(t *testing.T) {
+	cases := map[string]string{
+		"user@example.com":        "example.com",
+		"Name <user@Example.com>": "example.com",
+		"":                        "localhost.localdomain",
+		"nodomain":                "localhost.localdomain",
+		"user@":                   "localhost.localdomain",
+	}
+	for in, want := range cases {
+		if got := domainFromEmail(in); got != want {
+			t.Errorf("domainFromEmail(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
