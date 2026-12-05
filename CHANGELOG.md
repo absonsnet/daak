@@ -1,5 +1,16 @@
 # CHANGELOG
 
+**v0.8.5 - 05-12-2026**
+---
+
+- Unsubscribing now asks first: clicking Unsubscribe — on a message, in the context menu, or in Settings → Subscriptions — shows what will happen before anything is sent
+- Unsubscribe is safer and works on older mail: the one-click request is no longer sent to private or local addresses, messages synced before the feature existed now get their unsubscribe link recovered from the server, and if one-click fails Daak offers to send the unsubscribe email instead; a message whose unsubscribe link is only in its body now offers that link too, clearly marked as coming from the message
+- Outgoing mail now carries the sender's domain in its Message-ID instead of a bare label, and the address parser behind it handles formatted addresses properly
+- Empty Trash is now in the Trash folder's right-click menu, matching Empty Spam, and both items are hidden when the folder is empty
+- Tall windows now pick the right layout: a tall narrow window shows one column and a tall wide window two, instead of squeezing all three columns in; opening the sidebar in narrow mode and widening no longer swallows the Escape/back key
+- Daak is now available in Spanish, including the calendar and contacts extensions
+- Custom styling: a custom.css file in Daak's configuration folder is applied live to the main window and composer, without restarting — see docs/CUSTOM_CSS.md
+
 **v0.8.4 - 03-12-2026**
 ---
 

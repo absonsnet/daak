@@ -399,6 +399,13 @@
   </provides>
 
   <releases>
+    <release version="0.8.5" date="2026-12-05">
+      <description>
+        <ul>
+          <li>Unsubscribe now asks for confirmation first, and works on older mail too; outgoing Message-IDs use the sender's domain; Empty Trash joins the Trash folder's right-click menu; tall windows pick the right layout; Spanish translation; live custom CSS support</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.4" date="2026-12-03">
       <description>
         <ul>

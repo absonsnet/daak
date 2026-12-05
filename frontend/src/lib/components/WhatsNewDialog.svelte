@@ -60,14 +60,17 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.4!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.5!</p>
 
-        <p>v0.8.4 puts Empty Spam and Empty Trash in the message-list toolbar, and they now work for Unified folders too:</p>
+        <p>v0.8.5 brings the best of the upstream improvements — unsubscribe, Message-IDs, menus, layouts, Spanish, and custom styling:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>🧹 Empty Spam and Empty Trash are now buttons in the message-list toolbar, next to the sort and filter buttons</li>
-          <li>📬 Empty Spam on Unified Spam clears every account's Spam folder at once; if one account fails, the others are still cleared and the failure is reported</li>
-          <li>🗑️ Empty Trash works the same way for Unified Trash</li>
+          <li>✉️ Unsubscribe now asks for confirmation first, works on older mail too, and offers the email fallback if one-click fails</li>
+          <li>🪪 Outgoing mail now carries the sender's domain in its Message-ID</li>
+          <li>🗑️ Empty Trash is now in the Trash folder's right-click menu, matching Empty Spam</li>
+          <li>📐 Tall windows now pick the right layout instead of squeezing all three columns in</li>
+          <li>🌍 Daak is now available in Spanish (Español)</li>
+          <li>🎨 A custom.css file in Daak's configuration folder is applied live — see docs/CUSTOM_CSS.md</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>
