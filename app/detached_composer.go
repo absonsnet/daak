@@ -16,6 +16,7 @@ import (
 	"github.com/absonsnet/daak/internal/contact"
 	coreapi "github.com/absonsnet/daak/internal/core/api/v1"
 	"github.com/absonsnet/daak/internal/credentials"
+	"github.com/absonsnet/daak/internal/customcss"
 	"github.com/absonsnet/daak/internal/database"
 	"github.com/absonsnet/daak/internal/draft"
 	"github.com/absonsnet/daak/internal/email"
@@ -416,6 +417,12 @@ func (c *ComposerApp) handleIPCMessage(msg ipc.Message) {
 			wailsRuntime.EventsEmit(c.ctx, "theme:changed", payload.Theme)
 		}
 
+	case ipc.TypeCustomCSSChanged:
+		var payload ipc.CustomCSSChangedPayload
+		if err := msg.ParsePayload(&payload); err == nil {
+			wailsRuntime.EventsEmit(c.ctx, "theme:custom-css-changed", payload.CSS)
+		}
+
 	case ipc.TypeShutdown:
 		var payload ipc.ShutdownPayload
 		_ = msg.ParsePayload(&payload)
@@ -679,6 +686,11 @@ func (c *ComposerApp) ConfirmClose() {
 // GetThemeMode returns the current theme mode setting.
 func (c *ComposerApp) GetThemeMode() (string, error) {
 	return c.settingsStore.GetThemeMode()
+}
+
+// GetCustomCSS returns the optional user stylesheet from Daak's configuration directory.
+func (c *ComposerApp) GetCustomCSS() (string, error) {
+	return customcss.Load(customcss.Path(c.paths.Config))
 }
 
 // GetDarkComposerBody returns whether the composer message body should use a
