@@ -13,6 +13,7 @@
     MarkWholeFolder,
     GetMarkAllCoverage,
     EmptySpam,
+    EmptyTrash,
   } from '../../../../wailsjs/go/app/App'
   // @ts-ignore - wailsjs path
   import { EventsEmit } from '../../../../wailsjs/runtime/runtime'
@@ -25,6 +26,10 @@
     folderId: string
     folderType?: string
     accountId?: string
+    /** Total messages in the folder; the Empty Spam/Trash items are hidden
+        when this is 0 so the menu never offers a no-op. Undefined means
+        the count is unknown and the items still show. */
+    totalCount?: number
     children?: Snippet
   }
 
@@ -32,12 +37,17 @@
     folderId,
     folderType = '',
     accountId = '',
+    totalCount,
     children,
   }: Props = $props()
 
   // Empty Spam is offered only for spam folders (same folder-type
   // classification the sidebar icon map already uses).
   let isSpamFolder = $derived(folderType === 'spam')
+  let isTrashFolder = $derived(folderType === 'trash')
+
+  // Hide the Empty items when the folder is known to hold no messages.
+  let hasMessages = $derived(totalCount === undefined || totalCount > 0)
 
   // Empty spam confirmation state
   let showEmptySpamConfirm = $state(false)
@@ -57,6 +67,25 @@
       toasts.error($_('toast.failedToEmptySpam'))
     }
     showEmptySpamConfirm = false
+  }
+
+  // Empty trash confirmation state
+  let showEmptyTrashConfirm = $state(false)
+
+  // Mirrors the Empty Spam flow above: same backend-call shape, same
+  // toasts, same messages:updated reload. The backend EmptyTrash call
+  // validates account ownership and folder type server-side.
+  async function handleEmptyTrash() {
+    if (!accountId || !folderId) return
+    try {
+      await EmptyTrash(accountId, folderId)
+      toasts.success($_('toast.trashEmptied'))
+      EventsEmit('messages:updated', { accountId, folderId })
+    } catch (err) {
+      console.error('Empty trash failed:', err)
+      toasts.error($_('toast.failedToEmptyTrash'))
+    }
+    showEmptyTrashConfirm = false
   }
 
   // Whole-folder scope prompt (#458): shown only when the server holds mail
@@ -125,6 +154,17 @@
   onSynced={() => runLocal(scopeSeen)}
 />
 
+<!-- Empty Trash Confirmation Dialog -->
+<ConfirmDialog
+  bind:open={showEmptyTrashConfirm}
+  title={$_('dialog.emptyTrash')}
+  description={$_('dialog.emptyTrashDescription')}
+  confirmLabel={$_('dialog.confirmEmptyTrash')}
+  variant="destructive"
+  onConfirm={handleEmptyTrash}
+  onCancel={() => { showEmptyTrashConfirm = false }}
+/>
+
 <!-- Empty Spam Confirmation Dialog -->
 <ConfirmDialog
   bind:open={showEmptySpamConfirm}
@@ -152,11 +192,18 @@
       <Icon icon="mdi:email-outline" class="mr-2 h-4 w-4" />
       {$_('contextMenu.markAllAsUnread')}
     </ContextMenuItem>
-    {#if isSpamFolder && accountId}
+    {#if isSpamFolder && accountId && hasMessages}
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => { showEmptySpamConfirm = true }}>
         <Icon icon="mdi:delete-outline" class="mr-2 h-4 w-4" />
         {$_('messageList.emptySpam')}
+      </ContextMenuItem>
+    {/if}
+    {#if isTrashFolder && accountId && hasMessages}
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={() => { showEmptyTrashConfirm = true }}>
+        <Icon icon="mdi:delete-outline" class="mr-2 h-4 w-4" />
+        {$_('messageList.emptyTrash')}
       </ContextMenuItem>
     {/if}
   </ContextMenuContent>
