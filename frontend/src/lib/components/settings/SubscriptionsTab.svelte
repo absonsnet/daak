@@ -8,10 +8,16 @@
   import type { app as appModels } from '../../../../wailsjs/go/models'
   import { toasts } from '$lib/stores/toast'
   import { _ } from '$lib/i18n'
+  import { ConfirmDialog } from '$lib/components/ui/confirm-dialog'
+  import { ConfirmDialogRequester } from '$lib/confirmDialog.svelte'
 
   let senders = $state<appModels.SubscriptionSender[]>([])
   let loading = $state(true)
   let busySender = $state<string | null>(null)
+
+  // Confirm dialog for unsubscribing: no unsubscribe action runs without
+  // the user confirming first (same rule as the message button + menu).
+  const unsubscribeConfirm = new ConfirmDialogRequester()
 
   onMount(() => {
     loadSubscriptions()
@@ -30,10 +36,16 @@
   }
 
   async function handleUnsubscribe(sender: appModels.SubscriptionSender) {
+    const senderName = sender.senderName || sender.senderEmail
+    const confirmed = await unsubscribeConfirm.request({
+      title: $_('viewer.unsubscribeConfirmTitle'),
+      description: $_('settingsSubscriptions.unsubscribeConfirmDescription', { values: { sender: senderName } }),
+      confirmLabel: $_('viewer.unsubscribe')
+    })
+    if (!confirmed) return
     busySender = sender.senderEmail
     try {
       const result = await UnsubscribeFromSubscription(sender.senderEmail, sender.accountId)
-      const senderName = result.senderName || result.senderEmail
       if (result.method === 'already') {
         toasts.info($_('viewer.alreadyUnsubscribed', { values: { sender: senderName } }))
       } else if (result.method === 'browser') {
@@ -156,3 +168,12 @@
     </div>
   {/if}
 </div>
+
+<ConfirmDialog
+  bind:open={unsubscribeConfirm.open}
+  title={unsubscribeConfirm.title}
+  description={unsubscribeConfirm.description}
+  confirmLabel={unsubscribeConfirm.confirmLabel}
+  onConfirm={unsubscribeConfirm.handleConfirm}
+  onCancel={unsubscribeConfirm.handleCancel}
+/>

@@ -1333,6 +1333,7 @@
     "received": "{recent} in the last 30 days · {total} all time",
     "lastReceived": "Last received {date}",
     "autoDelete": "Auto-delete future mail from this sender",
-    "autoDeleteOff": "Auto-delete switched off for {sender}"
+    "autoDeleteOff": "Auto-delete switched off for {sender}",
+    "unsubscribeConfirmDescription": "You will be unsubscribed from {sender}."
   }
 }
