@@ -225,7 +225,7 @@ func (s *sendQueueService) QueueSend(accountID string, msg smtp.ComposeMessage, 
 	// a crash after SMTP acceptance produce a second copy the server
 	// cannot recognise as a duplicate. A caller-supplied id is kept.
 	if msg.MessageID == "" {
-		msg.MessageID = smtp.NewMessageID()
+		msg.MessageID = smtp.NewMessageIDFor(msg.From.Address)
 	}
 
 	delay, err := s.settings.GetUndoSendDelay()

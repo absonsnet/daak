@@ -689,7 +689,7 @@ func (s *Service) buildMessage(req RunRequest, row map[string]string, origIndex 
 	if id := messageIDForRow(req, origIndex); id != "" {
 		msg.MessageID = id
 	} else {
-		msg.MessageID = smtp.NewMessageID()
+		msg.MessageID = smtp.NewMessageIDFor(fromAddr.Address)
 	}
 	if req.Template.IsPlainText {
 		msg.TextBody = rendered.BodyText

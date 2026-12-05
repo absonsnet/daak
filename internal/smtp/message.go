@@ -111,9 +111,12 @@ func (m *ComposeMessage) AllRecipients() []string {
 	return recipients
 }
 
-// NewMessageID generates a fresh Message-ID in Daak's form.
-func NewMessageID() string {
-	return fmt.Sprintf("<%s@daak>", uuid.New().String())
+// NewMessageIDFor generates a fresh Message-ID using the sender's
+// domain as the right-hand side (RFC 5322 id-right), e.g.
+// <uuid@example.com>. A sender without a usable domain falls back
+// to localhost.localdomain (see domainFromEmail).
+func NewMessageIDFor(sender string) string {
+	return fmt.Sprintf("<%s@%s>", uuid.New().String(), domainFromEmail(sender))
 }
 
 // normalizeMessageID trims a caller-supplied Message-ID and ensures
@@ -143,7 +146,9 @@ func (m *ComposeMessage) ToRFC822() ([]byte, error) {
 	// mint a new identity for the same mail.
 	messageID := normalizeMessageID(m.MessageID)
 	if messageID == "" {
-		messageID = NewMessageID()
+		// Fresh id for the direct-send path, using the sender's
+		// domain as the right-hand side.
+		messageID = NewMessageIDFor(m.From.Address)
 	}
 
 	// Write headers
