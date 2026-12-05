@@ -261,6 +261,14 @@
     "unsubscribeOpenedInBrowser": "Se abrió {domain} en tu navegador — termina de cancelar la suscripción allí",
     "unsubscribeOpenFailed": "No se pudo abrir la página para cancelar la suscripción en tu navegador",
     "unsubscribeDomainMismatch": "Nota: el enlace para cancelar la suscripción lleva a {domain}, que no coincide con el dominio del remitente.",
+    "unsubscribeConfirmTitle": "¿Cancelar la suscripción a esta lista de correo?",
+    "unsubscribeConfirmOneClick": "Se enviará automáticamente una solicitud para cancelar la suscripción a {target}.",
+    "unsubscribeConfirmMailto": "Se enviará un correo para cancelar la suscripción desde tu cuenta a {target}.",
+    "unsubscribeConfirmBrowser": "La página para cancelar la suscripción en {target} se abrirá en tu navegador.",
+    "unsubscribeConfirmBody": "El enlace para cancelar la suscripción que se encuentra en este mensaje ({target}) se abrirá en tu navegador.",
+    "unsubscribeOneClickFailed": "No se pudo cancelar la suscripción con un clic",
+    "unsubscribeSendEmailInstead": "Enviar el correo para cancelar la suscripción en su lugar",
+    "unsubscribeViaBody": "Cancelar la suscripción mediante un enlace de este mensaje ({domain})",
     "translationOffer": "Este mensaje está en {language}.",
     "translationTranslate": "Traducir a {target}",
     "translationTranslateOnline": "Traducir en línea",
@@ -1325,6 +1333,7 @@
     "received": "{recent} en los últimos 30 días · {total} en total",
     "lastReceived": "Último recibido {date}",
     "autoDelete": "Eliminar automáticamente el correo futuro de este remitente",
-    "autoDeleteOff": "Eliminación automática desactivada para {sender}"
+    "autoDeleteOff": "Eliminación automática desactivada para {sender}",
+    "unsubscribeConfirmDescription": "Se cancelará tu suscripción a {sender}."
   }
 }
