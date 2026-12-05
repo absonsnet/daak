@@ -1866,6 +1866,10 @@ export function UnsubscribeFromSubscription(arg1, arg2) {
   return window['go']['app']['App']['UnsubscribeFromSubscription'](arg1, arg2);
 }
 
+export function UnsubscribeViaMailto(arg1) {
+  return window['go']['app']['App']['UnsubscribeViaMailto'](arg1);
+}
+
 export function UpdateAccount(arg1, arg2) {
   return window['go']['app']['App']['UpdateAccount'](arg1, arg2);
 }

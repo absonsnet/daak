@@ -353,3 +353,7 @@ export function UnsubscribeFromMessage(arg1) {
 export function UnsubscribeFromSubscription(arg1, arg2) {
   return window['go']['app']['ViewerApp']['UnsubscribeFromSubscription'](arg1, arg2);
 }
+
+export function UnsubscribeViaMailto(arg1) {
+  return window['go']['app']['ViewerApp']['UnsubscribeViaMailto'](arg1);
+}

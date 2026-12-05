@@ -17,6 +17,13 @@
 //   - DomainMismatch reports when the unsubscribe host is neither the
 //     sender's domain nor a known email-service provider, so the UI can
 //     say so plainly instead of hiding it.
+//   - The one-click POST goes only to a public IP (see blockNonPublic):
+//     the URL comes from an untrusted header, so it must never reach
+//     the user's local network.
+//   - When the headers offer nothing, an unsubscribe link in the HTML
+//     body is offered instead — but only when the link's VISIBLE text
+//     says so (see FindBodyLink). A URL that merely contains the word
+//     is not enough: trackers and list-management pixels carry it too.
 package unsubscribe
 
 import (
@@ -25,14 +32,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/net/html"
 )
 
 // Method is how an unsubscribe is carried out.
@@ -65,6 +75,10 @@ type Target struct {
 	Domain string
 	// DomainMismatch is set by Resolve; see DomainMismatch.
 	DomainMismatch bool
+	// FromBody is true when the target came from a link in the message
+	// body, not from the List-Unsubscribe header: less reliable, and
+	// the UI says so.
+	FromBody bool
 }
 
 // angleURI matches one <...> URI inside a List-Unsubscribe value.
@@ -79,6 +93,11 @@ var angleURI = regexp.MustCompile(`<([^<>]+)>`)
 // silent POST target: with the one-click marker it degrades to the
 // browser, without it it is ignored in favour of a mailto URI when one
 // is present.
+//
+// The mailto address/subject are filled in whenever a mailto URI is
+// present, whatever the winning method is: a one-click endpoint that
+// fails can still offer "send the unsubscribe email instead", and the
+// caller needs the address for that without re-parsing the header.
 func Parse(raw string, oneClick bool) Target {
 	var httpsURL, httpURL, mailtoURI string
 	for _, m := range angleURI.FindAllStringSubmatch(raw, -1) {
@@ -100,34 +119,38 @@ func Parse(raw string, oneClick bool) Target {
 		}
 	}
 
+	mailtoAddress, mailtoSubject := "", ""
+	mailtoDomain := ""
+	if mailtoURI != "" {
+		if addr, subject := parseMailto(mailtoURI); addr != "" {
+			mailtoAddress, mailtoSubject = addr, subject
+			if at := strings.LastIndex(addr, "@"); at >= 0 {
+				mailtoDomain = addr[at+1:]
+			}
+		}
+	}
+
 	if oneClick && httpsURL != "" {
 		u, err := url.Parse(httpsURL)
 		if err == nil {
-			return Target{Method: MethodOneClick, URL: httpsURL, Domain: u.Hostname()}
+			return Target{Method: MethodOneClick, URL: httpsURL, Domain: u.Hostname(), MailtoAddress: mailtoAddress, MailtoSubject: mailtoSubject}
 		}
 	}
 	if httpsURL != "" {
 		u, err := url.Parse(httpsURL)
 		if err == nil {
-			return Target{Method: MethodBrowser, URL: httpsURL, Domain: u.Hostname()}
+			return Target{Method: MethodBrowser, URL: httpsURL, Domain: u.Hostname(), MailtoAddress: mailtoAddress, MailtoSubject: mailtoSubject}
 		}
 	}
-	if mailtoURI != "" {
-		addr, subject := parseMailto(mailtoURI)
-		if addr != "" {
-			domain := ""
-			if at := strings.LastIndex(addr, "@"); at >= 0 {
-				domain = addr[at+1:]
-			}
-			return Target{Method: MethodMailto, MailtoAddress: addr, MailtoSubject: subject, Domain: domain}
-		}
+	if mailtoAddress != "" {
+		return Target{Method: MethodMailto, MailtoAddress: mailtoAddress, MailtoSubject: mailtoSubject, Domain: mailtoDomain}
 	}
 	if httpURL != "" {
 		// Plain http can never be a silent POST: open it so the user
 		// sees where they land instead.
 		u, err := url.Parse(httpURL)
 		if err == nil {
-			return Target{Method: MethodBrowser, URL: httpURL, Domain: u.Hostname()}
+			return Target{Method: MethodBrowser, URL: httpURL, Domain: u.Hostname(), MailtoAddress: mailtoAddress, MailtoSubject: mailtoSubject}
 		}
 	}
 	return Target{Method: MethodNone}
@@ -243,6 +266,159 @@ func Resolve(raw string, oneClick bool, senderEmail string) Target {
 	return t
 }
 
+// ResolveWithBody is Resolve plus the narrow body-link fallback: when
+// the headers offer nothing, an unsubscribe link in the HTML body is
+// offered as a browser target (FromBody). The body link never overrides
+// a header target, and it is never written back to the stored
+// List-Unsubscribe columns — the Automated/Personal classification
+// reads the headers only, so a body link cannot re-file a message.
+func ResolveWithBody(raw string, oneClick bool, senderEmail, bodyHTML string) Target {
+	t := Resolve(raw, oneClick, senderEmail)
+	if t.Method != MethodNone {
+		return t
+	}
+	link := FindBodyLink(bodyHTML)
+	if link == "" {
+		return t
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Hostname() == "" {
+		return t
+	}
+	return Target{
+		Method:         MethodBrowser,
+		URL:            link,
+		Domain:         u.Hostname(),
+		DomainMismatch: DomainMismatch(senderEmail, u.Hostname()),
+		FromBody:       true,
+	}
+}
+
+// unsubscribeTextRe matches "unsubscribe" wording in the most common
+// languages. Used against a link's visible text (or title) only —
+// never against its URL. Starting point: upstream PR #497.
+var unsubscribeTextRe = regexp.MustCompile(`(?i)(unsubscribe|un-subscribe|opt[\s-]?out|` +
+	`disiscri|cancella(re)?\s+(l'|la\s+)?iscrizione|annulla(re)?\s+(l'|la\s+)?iscrizione|` +
+	`abmelden|abbestellen|désinscri|desinscri|désabonne|desabonne|` +
+	`darse\s+de\s+baja|darte\s+de\s+baja|cancelar\s+(la\s+)?suscripci|` +
+	`cancelar\s+(a\s+)?inscri|descadastr|afmelden|uitschrijven|` +
+	`wypisz|odhlásit|odhlasit|abonelikten\s+çık|avslutt|avmeld|` +
+	`退订|取消订阅|取消訂閱|配信停止|登録解除)`)
+
+// FindBodyLink returns the most plausible http(s) unsubscribe link from
+// an HTML body, or "" when none is found. Narrow form only: a link
+// qualifies when its VISIBLE text (or title attribute) says
+// "unsubscribe" in one of the languages above. A link whose URL merely
+// contains the word — a tracker, a list pixel, "click here" pointing at
+// /unsubscribe — does NOT qualify: the visible text is what the user
+// was actually offered.
+func FindBodyLink(bodyHTML string) string {
+	if bodyHTML == "" {
+		return ""
+	}
+	doc, err := html.Parse(strings.NewReader(bodyHTML))
+	if err != nil {
+		return ""
+	}
+	var match string
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		if match != "" {
+			return
+		}
+		if n.Type == html.ElementNode && n.Data == "a" {
+			var href, title string
+			for _, attr := range n.Attr {
+				switch strings.ToLower(attr.Key) {
+				case "href":
+					href = strings.TrimSpace(attr.Val)
+				case "title":
+					title = attr.Val
+				}
+			}
+			lower := strings.ToLower(href)
+			if (strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")) && len(href) <= maxURILength {
+				if unsubscribeTextRe.MatchString(nodeText(n)) || unsubscribeTextRe.MatchString(title) {
+					match = href
+					return
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return match
+}
+
+// nodeText returns the concatenated visible text content of a node.
+func nodeText(n *html.Node) string {
+	var sb strings.Builder
+	var collect func(*html.Node)
+	collect = func(n *html.Node) {
+		if n.Type == html.TextNode {
+			sb.WriteString(n.Data)
+			sb.WriteByte(' ')
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			collect(c)
+		}
+	}
+	collect(n)
+	return strings.Join(strings.Fields(sb.String()), " ")
+}
+
+// maxURILength guards against absurd header values.
+const maxURILength = 2048
+
+// errBlockedAddress is returned when the unsubscribe URL resolves to a
+// loopback/private/link-local address. The URL comes from an untrusted
+// e-mail header, so we refuse to let it reach the user's local network.
+var errBlockedAddress = errors.New("unsubscribe URL points to a non-public address")
+
+// blockNonPublic is a net.Dialer Control hook that rejects connections to
+// non-public IPs. It runs after DNS resolution, so it also covers DNS
+// rebinding tricks (a name that resolves to a public IP at check time
+// and a private one at connect time still gets refused at connect).
+func blockNonPublic(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return errBlockedAddress
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return errBlockedAddress
+	}
+	return nil
+}
+
+// newOneClickClient returns the HTTP client for the RFC 8058 POST: no
+// cookie jar, no proxy (the dial guard must see the real destination
+// address, not a proxy's), public addresses only.
+func newOneClickClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: blockNonPublic,
+	}
+	transport := &http.Transport{
+		// No proxy: the dial guard must see the real destination address.
+		Proxy:               nil,
+		DialContext:         dialer.DialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
+		MaxIdleConns:        1,
+		IdleConnTimeout:     5 * time.Second,
+	}
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: transport,
+	}
+}
+
 // PostOneClick fires the RFC 8058 one-click POST: body
 // "List-Unsubscribe=One-Click" to an https URL. http URLs are refused
 // outright — the caller must degrade those to the browser. A non-2xx
@@ -251,8 +427,10 @@ func Resolve(raw string, oneClick bool, senderEmail string) Target {
 // would turn the POST into a GET the endpoint never sees) and any
 // redirect off https are errors, so success is never reported when the
 // endpoint never received the POST. The client is injected so tests
-// can point it at a local TLS server; nil uses a 15-second default
-// client.
+// can point it at a local TLS server; nil uses the guarded default
+// client (public IPs only, no proxy). An injected client is the
+// caller's own transport and bypasses the guard — it exists for tests
+// only; production always passes nil.
 func PostOneClick(ctx context.Context, targetURL string, client *http.Client) error {
 	u, err := url.Parse(targetURL)
 	if err != nil {
@@ -262,7 +440,7 @@ func PostOneClick(ctx context.Context, targetURL string, client *http.Client) er
 		return fmt.Errorf("one-click unsubscribe requires https, got %q", u.Scheme)
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = newOneClickClient()
 	}
 	// Clone so the caller's client (and its redirect policy) is
 	// untouched; the one-click redirect policy below is the security

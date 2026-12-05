@@ -2,6 +2,7 @@ package unsubscribe
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -356,5 +357,162 @@ func TestPostOneClickRefusesDowngrade(t *testing.T) {
 	}
 	if plainHits != 0 {
 		t.Errorf("plain-http target hit %d times, want 0 (downgrade must be refused before following)", plainHits)
+	}
+}
+
+func TestBlockNonPublic(t *testing.T) {
+	blocked := []string{
+		"127.0.0.1:443",   // loopback
+		"[::1]:443",       // loopback v6
+		"10.0.0.1:443",    // private
+		"172.16.0.5:443",  // private
+		"192.168.1.1:443", // private
+		"0.0.0.0:443",     // unspecified
+		"[::]:443",        // unspecified v6
+		"169.254.1.1:443", // link-local
+		"[fe80::1]:443",   // link-local v6
+		"224.0.0.1:443",   // multicast
+		"[ff02::1]:443",   // multicast v6
+	}
+	for _, addr := range blocked {
+		if err := blockNonPublic("tcp", addr, nil); err == nil {
+			t.Errorf("blockNonPublic(%q) = nil, want refusal", addr)
+		}
+	}
+	allowed := []string{"8.8.8.8:443", "93.184.216.34:443", "1.1.1.1:443"}
+	for _, addr := range allowed {
+		if err := blockNonPublic("tcp", addr, nil); err != nil {
+			t.Errorf("blockNonPublic(%q) = %v, want nil (public)", addr, err)
+		}
+	}
+}
+
+func TestNewOneClickClientHasNoProxy(t *testing.T) {
+	tr, ok := newOneClickClient().Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("default one-click client transport is not *http.Transport")
+	}
+	if tr.Proxy != nil {
+		t.Fatal("default one-click client must set Proxy: nil so the dial guard sees the real destination")
+	}
+	if tr.DialContext == nil {
+		t.Fatal("default one-click client must carry the guarded dialer")
+	}
+}
+
+func TestPostOneClickBlocksNonPublic(t *testing.T) {
+	for _, target := range []string{
+		"https://127.0.0.1:1/u",
+		"https://10.0.0.1/u",
+		"https://192.168.1.1/u",
+		"https://169.254.1.1/u",
+		"https://[::1]/u",
+	} {
+		err := PostOneClick(context.Background(), target, nil)
+		if err == nil {
+			t.Errorf("PostOneClick(%q, nil client) succeeded, want refusal", target)
+			continue
+		}
+		if !errors.Is(err, errBlockedAddress) {
+			t.Errorf("PostOneClick(%q) error = %v, want it to wrap errBlockedAddress", target, err)
+		}
+	}
+}
+
+func TestParseKeepsMailtoFallback(t *testing.T) {
+	// One-click wins, but the mailto URI rides along so a failed
+	// one-click can offer "send the unsubscribe email instead".
+	got := Parse("<https://news.example.com/unsub?id=1>, <mailto:unsub@example.com?subject=unsub-1>", true)
+	if got.Method != MethodOneClick {
+		t.Fatalf("Method = %q, want one_click", got.Method)
+	}
+	if got.MailtoAddress != "unsub@example.com" || got.MailtoSubject != "unsub-1" {
+		t.Fatalf("mailto fallback = %q/%q, want unsub@example.com/unsub-1", got.MailtoAddress, got.MailtoSubject)
+	}
+	// Same for the browser method.
+	got = Parse("<https://news.example.com/unsub>, <mailto:leave@example.com>", false)
+	if got.Method != MethodBrowser || got.MailtoAddress != "leave@example.com" {
+		t.Fatalf("got %+v, want browser + mailto fallback", got)
+	}
+}
+
+func TestFindBodyLink(t *testing.T) {
+	body := `<html><body>
+		<a href="https://example.com/product">Our product</a>
+		<a href="https://tracker.example.com/c?u=unsubscribe">click here</a>
+		<p>Non vuoi più ricevere queste email? <a href="https://example.com/x/42"><span>Annulla l'iscrizione</span></a></p>
+		</body></html>`
+	if got := FindBodyLink(body); got != "https://example.com/x/42" {
+		t.Errorf("visible-text match: got %q, want the Italian link", got)
+	}
+
+	// Visible text wins over an earlier href-only candidate.
+	body = `<a href="https://example.com/unsubscribe/abc">click here</a><a href="https://example.com/goodbye">Unsubscribe</a>`
+	if got := FindBodyLink(body); got != "https://example.com/goodbye" {
+		t.Errorf("visible-text match: got %q, want https://example.com/goodbye", got)
+	}
+
+	// Href-only must NOT match: the URL says unsubscribe, the user
+	// was never offered the word.
+	body = `<a href="https://example.com/unsubscribe/abc">click here</a>`
+	if got := FindBodyLink(body); got != "" {
+		t.Errorf("href-only: got %q, want no match", got)
+	}
+
+	// Non-http links ignored even with matching visible text.
+	body = `<a href="mailto:x@example.com">Unsubscribe</a><a href="javascript:void(0)">Unsubscribe</a>`
+	if got := FindBodyLink(body); got != "" {
+		t.Errorf("non-http: got %q, want no match", got)
+	}
+
+	// Title counts as visible text (shown on hover).
+	body = `<a href="https://example.com/optout/1" title="Unsubscribe from this list">here</a>`
+	if got := FindBodyLink(body); got != "https://example.com/optout/1" {
+		t.Errorf("title match: got %q", got)
+	}
+
+	// Multilingual visible text: German, French, Spanish, Japanese.
+	for _, tc := range []struct{ text, want string }{
+		{`<a href="https://example.com/a">Abmelden</a>`, "https://example.com/a"},
+		{`<a href="https://example.com/b">Se désinscrire</a>`, "https://example.com/b"},
+		{`<a href="https://example.com/c">Darse de baja</a>`, "https://example.com/c"},
+		{`<a href="https://example.com/d">配信停止</a>`, "https://example.com/d"},
+	} {
+		if got := FindBodyLink(tc.text); got != tc.want {
+			t.Errorf("FindBodyLink(%q) = %q, want %q", tc.text, got, tc.want)
+		}
+	}
+
+	if got := FindBodyLink(""); got != "" {
+		t.Errorf("empty body: got %q, want empty", got)
+	}
+	if got := FindBodyLink("<p>no links here, just the word unsubscribe</p>"); got != "" {
+		t.Errorf("no links: got %q, want empty", got)
+	}
+}
+
+func TestResolveWithBody(t *testing.T) {
+	// Headers win over the body link.
+	got := ResolveWithBody("<https://news.example.com/unsub>", false, "news@example.com", `<a href="https://example.com/body">Unsubscribe</a>`)
+	if got.Method != MethodBrowser || got.FromBody || got.URL != "https://news.example.com/unsub" {
+		t.Fatalf("got %+v, want header browser target, not from body", got)
+	}
+	// No headers: body link offered, flagged as from the body.
+	got = ResolveWithBody("", false, "news@example.com", `<a href="https://shop.example.com/optout">Unsubscribe</a>`)
+	if got.Method != MethodBrowser || !got.FromBody || got.URL != "https://shop.example.com/optout" {
+		t.Fatalf("got %+v, want browser from body", got)
+	}
+	if got.Domain != "shop.example.com" {
+		t.Fatalf("Domain = %q, want shop.example.com", got.Domain)
+	}
+	// No headers, href-only body link: nothing offered.
+	got = ResolveWithBody("", false, "news@example.com", `<a href="https://example.com/unsubscribe/x">click here</a>`)
+	if got.Method != MethodNone {
+		t.Fatalf("got %+v, want none (href-only body link)", got)
+	}
+	// Nothing at all.
+	got = ResolveWithBody("", false, "news@example.com", "<p>hello</p>")
+	if got.Method != MethodNone {
+		t.Fatalf("got %+v, want none", got)
 	}
 }

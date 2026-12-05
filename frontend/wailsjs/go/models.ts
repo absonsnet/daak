@@ -1240,6 +1240,9 @@ export namespace app {
 	    alreadyUnsubscribed: boolean;
 	    method: string;
 	    domain: string;
+	    target: string;
+	    fromBody: boolean;
+	    hasMailto: boolean;
 	    domainMismatch: boolean;
 	    isSpam: boolean;
 	    senderEmail: string;
@@ -1256,6 +1259,9 @@ export namespace app {
 	        this.alreadyUnsubscribed = source["alreadyUnsubscribed"];
 	        this.method = source["method"];
 	        this.domain = source["domain"];
+	        this.target = source["target"];
+	        this.fromBody = source["fromBody"];
+	        this.hasMailto = source["hasMailto"];
 	        this.domainMismatch = source["domainMismatch"];
 	        this.isSpam = source["isSpam"];
 	        this.senderEmail = source["senderEmail"];

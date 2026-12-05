@@ -1294,13 +1294,22 @@ func (v *ViewerApp) SendReaction(messageID string, emoji string) error {
 // GetUnsubscribeStatuses returns the unsubscribe status for each
 // message id.
 func (v *ViewerApp) GetUnsubscribeStatuses(messageIDs []string) ([]*UnsubscribeStatus, error) {
-	return v.unsubscribeDeps().getStatuses(messageIDs), nil
+	return v.unsubscribeDeps().getStatuses(v.ctx, messageIDs), nil
 }
 
 // UnsubscribeFromMessage carries out the unsubscribe for one message
 // (internal id).
 func (v *ViewerApp) UnsubscribeFromMessage(messageID string) (*UnsubscribeResult, error) {
 	return v.unsubscribeDeps().unsubscribeFromMessage(v.ctx, messageID)
+}
+
+// UnsubscribeViaMailto carries out the mailto unsubscribe for one
+// message (internal id) when the headers carry a mailto URI, even when
+// the preferred method is one-click or browser. Used by the frontend's
+// "send the unsubscribe email instead" toast action after a failed
+// one-click; never called on its own initiative.
+func (v *ViewerApp) UnsubscribeViaMailto(messageID string) (*UnsubscribeResult, error) {
+	return v.unsubscribeDeps().unsubscribeViaMailto(v.ctx, messageID)
 }
 
 // UnsubscribeFollowUp applies the optional extras after an unsubscribe:
@@ -1329,7 +1338,7 @@ func (v *ViewerApp) SetSenderAutoDelete(senderEmail string, accountID string, en
 }
 
 func (v *ViewerApp) unsubscribeDeps() *unsubscribeDeps {
-	return &unsubscribeDeps{
+	d := &unsubscribeDeps{
 		messageStore: v.messageStore,
 		accountStore: v.accountStore,
 		folderStore:  v.folderStore,
@@ -1342,6 +1351,12 @@ func (v *ViewerApp) unsubscribeDeps() *unsubscribeDeps {
 			v.sendQueue.RecordSentSaveFailure(accountID, subject, recipient, fromAddress, saveErr)
 		},
 	}
+	// Assign only when the engine exists: a typed nil *sync.Engine in
+	// the interface would read as non-nil and panic on use.
+	if v.syncEngine != nil {
+		d.headerSource = v.syncEngine
+	}
+	return d
 }
 
 func (v *ViewerApp) sendReaction(ctx context.Context, messageID, emoji string) error {

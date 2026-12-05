@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 
 	"github.com/absonsnet/daak/internal/message"
@@ -24,7 +25,7 @@ func TestUnsubscribeStatusUnresolvableFolder(t *testing.T) {
 	lu := "<https://news.example.com/unsub>"
 
 	// Folder id that resolves to nothing.
-	ghost := d.statusForMessage(&message.Message{
+	ghost := d.statusForMessage(context.Background(), &message.Message{
 		ID: "ghost-1", AccountID: "acc-1", FolderID: "missing-folder",
 		FromEmail: "news@example.com", ListUnsubscribe: lu,
 	})
@@ -33,7 +34,7 @@ func TestUnsubscribeStatusUnresolvableFolder(t *testing.T) {
 	}
 
 	// No folder at all.
-	noFolder := d.statusForMessage(&message.Message{
+	noFolder := d.statusForMessage(context.Background(), &message.Message{
 		ID: "nofolder-1", AccountID: "acc-1", FolderID: "",
 		FromEmail: "news@example.com", ListUnsubscribe: lu,
 	})
@@ -43,7 +44,7 @@ func TestUnsubscribeStatusUnresolvableFolder(t *testing.T) {
 
 	// Control: the same headers on a real inbox message are offered.
 	uta.seedMessage(t, "inbox-1", "inbox-1", "news@example.com", lu, false)
-	stList := d.getStatuses([]string{"inbox-1"})
+	stList := d.getStatuses(context.Background(), []string{"inbox-1"})
 	if len(stList) != 1 || !stList[0].Available {
 		t.Fatalf("inbox status = %+v, want available (control case)", stList)
 	}

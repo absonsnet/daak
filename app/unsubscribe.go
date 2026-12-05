@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/absonsnet/daak/internal/account"
+	"github.com/absonsnet/daak/internal/enrich"
 	"github.com/absonsnet/daak/internal/folder"
 	"github.com/absonsnet/daak/internal/logging"
 	"github.com/absonsnet/daak/internal/message"
@@ -17,11 +19,28 @@ import (
 // ============================================================================
 // Unsubscribe API - Exposed to frontend via Wails bindings (Phase C, Gmail
 // behaviour: the List-Unsubscribe headers on the message decide
-// everything; there is no footer-link fallback).
+// everything, with a narrow fallback to a link in the body whose visible
+// text says "unsubscribe". The confirm dialog is the consent — nothing
+// fires on open or sync, only after the user confirms the click in the
+// frontend (see frontend/src/lib/unsubscribe.ts).
 //
 // App and ViewerApp (detached popup) both expose these methods; the
 // shared work lives on unsubscribeDeps so the two windows cannot drift.
 // ============================================================================
+
+// headerBackfillTimeout bounds the on-demand IMAP header fetch for
+// messages synced before the List-Unsubscribe columns existed.
+const headerBackfillTimeout = 15 * time.Second
+
+// headerBackfillSource is the sync-engine surface the on-demand header
+// backfill needs: fetch one message's header block and pull the
+// List-Unsubscribe values out of it. *sync.Engine satisfies it; tests
+// inject a fake. A nil source means no backfill (engine not built yet,
+// or a hand-built deps in tests).
+type headerBackfillSource interface {
+	FetchMessageHeaders(ctx context.Context, accountID, folderID string, uid uint32) ([]byte, error)
+	ExtractListUnsubscribe(raw []byte) (header string, oneClick bool)
+}
 
 // UnsubscribeStatus is one message's unsubscribe state, as returned to
 // the frontend.
@@ -41,6 +60,17 @@ type UnsubscribeStatus struct {
 	// Domain is the host the action goes to, shown in the button
 	// tooltip before the click.
 	Domain string `json:"domain"`
+	// Target is the human-readable destination for the confirm dialog:
+	// the mailto address for the mailto method, else the domain.
+	Target string `json:"target"`
+	// FromBody is true when the only mechanism is a link found in the
+	// message body (less reliable than the List-Unsubscribe header);
+	// the UI labels it as from the body.
+	FromBody bool `json:"fromBody"`
+	// HasMailto is true when the headers also carry a mailto URI, even
+	// when the preferred method is one-click or browser: a failed
+	// one-click can offer "send the unsubscribe email instead".
+	HasMailto bool `json:"hasMailto"`
 	// DomainMismatch is true when that host is neither the sender
 	// domain nor a known email-service provider.
 	DomainMismatch bool   `json:"domainMismatch"`
@@ -95,6 +125,9 @@ type unsubscribeDeps struct {
 	// default (15s timeout). Tests inject a client pointed at a local
 	// TLS server.
 	httpClient *http.Client
+	// headerSource fetches one message's header block for the
+	// on-demand backfill of pre-migration mail; nil disables it.
+	headerSource headerBackfillSource
 	// recordSentSaveFailure records the persistent "sent but not
 	// saved to Sent" warning when the unsubscribe email was delivered
 	// but its Sent copy could not be saved (fourth-audit finding
@@ -108,7 +141,7 @@ type unsubscribeDeps struct {
 // and returns early — it must never fall through to the header check,
 // which would offer unsubscribe on Sent/Drafts mail whose folder row
 // is gone.
-func (d *unsubscribeDeps) statusForMessage(msg *message.Message) *UnsubscribeStatus {
+func (d *unsubscribeDeps) statusForMessage(ctx context.Context, msg *message.Message) *UnsubscribeStatus {
 	st := &UnsubscribeStatus{
 		MessageID:   msg.ID,
 		SenderEmail: msg.FromEmail,
@@ -126,13 +159,23 @@ func (d *unsubscribeDeps) statusForMessage(msg *message.Message) *UnsubscribeSta
 		return st
 	}
 	if strings.TrimSpace(msg.ListUnsubscribe) == "" {
-		return st
+		// Pre-migration mail (category still NULL): the headers were
+		// never stored. Fetch just the header block once and persist
+		// what it says; a failed fetch leaves the row for next time.
+		d.backfillListUnsubscribe(ctx, msg)
 	}
-	target := unsubscribe.Resolve(msg.ListUnsubscribe, msg.ListUnsubscribePost, msg.FromEmail)
+	target := unsubscribe.ResolveWithBody(msg.ListUnsubscribe, msg.ListUnsubscribePost, msg.FromEmail, msg.BodyHTML)
 	st.Available = target.Method != unsubscribe.MethodNone
 	st.Method = string(target.Method)
 	st.Domain = target.Domain
 	st.DomainMismatch = target.DomainMismatch
+	st.FromBody = target.FromBody
+	st.HasMailto = target.MailtoAddress != ""
+	if target.Method == unsubscribe.MethodMailto {
+		st.Target = target.MailtoAddress
+	} else {
+		st.Target = target.Domain
+	}
 	if st.Available {
 		if done, err := d.messageStore.HasUnsubscribed(msg.FromEmail, msg.AccountID); err == nil {
 			st.AlreadyUnsubscribed = done
@@ -141,24 +184,79 @@ func (d *unsubscribeDeps) statusForMessage(msg *message.Message) *UnsubscribeSta
 	return st
 }
 
+// backfillListUnsubscribe recovers the List-Unsubscribe headers for one
+// pre-migration message (category still NULL, so it predates migration
+// 46) by fetching just its header block from IMAP, then persists the
+// result via UpdateEnrichment — classifying with the recovered headers,
+// exactly like the one-off BackfillEnrichment, so the row is marked
+// enriched and never re-fetched. A failed fetch (offline, message gone)
+// leaves the row untouched for next time. The recovered headers live in
+// the enrichment columns only; the body-link fallback is computed on
+// demand and never persisted, so it cannot feed the Automated/Personal
+// classification.
+func (d *unsubscribeDeps) backfillListUnsubscribe(ctx context.Context, msg *message.Message) {
+	if msg.Category != "" || msg.UID == 0 || d.headerSource == nil {
+		return
+	}
+	log := logging.WithComponent("app.unsubscribe")
+	fctx, cancel := context.WithTimeout(ctx, headerBackfillTimeout)
+	defer cancel()
+	raw, err := d.headerSource.FetchMessageHeaders(fctx, msg.AccountID, msg.FolderID, msg.UID)
+	if err != nil {
+		log.Debug().Err(err).Str("messageID", msg.ID).Msg("Header backfill failed; will retry next time")
+		return
+	}
+	header, oneClick := d.headerSource.ExtractListUnsubscribe(raw)
+	bodyHead := msg.BodyText
+	if len(bodyHead) > 2000 {
+		bodyHead = bodyHead[:2000]
+	}
+	in := enrich.Input{
+		FromEmail:       msg.FromEmail,
+		FromName:        msg.FromName,
+		Subject:         msg.Subject,
+		Snippet:         msg.Snippet,
+		BodyHead:        bodyHead,
+		ListUnsubscribe: header,
+	}
+	if cat, ok, err := d.messageStore.GetSenderCategoryOverride(msg.FromEmail); err == nil && ok {
+		in.OverrideCategory, in.HasOverride = cat, true
+	}
+	if known, err := d.messageStore.IsKnownPersonalSender(msg.FromEmail); err == nil && known {
+		in.KnownPersonalSender = true
+	}
+	res := enrich.Enrich(in)
+	// The one-click flag lives on the fetched header row; Enrich
+	// never sets it, so carry it through.
+	res.ListUnsubscribePost = oneClick
+	if err := d.messageStore.UpdateEnrichment(msg.ID, res); err != nil {
+		log.Debug().Err(err).Str("messageID", msg.ID).Msg("Header backfill failed to persist")
+		return
+	}
+	msg.ListUnsubscribe = res.ListUnsubscribe
+	msg.ListUnsubscribePost = oneClick
+	msg.Category = res.Category
+	msg.SubCategory = res.SubCategory
+}
+
 // GetUnsubscribeStatuses returns the unsubscribe status for each
 // message id (missing ids are skipped, never an error). A slice, not a
 // map: Wails does not generate a model class for map-value structs.
-func (d *unsubscribeDeps) getStatuses(messageIDs []string) []*UnsubscribeStatus {
+func (d *unsubscribeDeps) getStatuses(ctx context.Context, messageIDs []string) []*UnsubscribeStatus {
 	out := make([]*UnsubscribeStatus, 0, len(messageIDs))
 	for _, id := range messageIDs {
 		msg, err := d.messageStore.Get(id)
 		if err != nil || msg == nil {
 			continue
 		}
-		out = append(out, d.statusForMessage(msg))
+		out = append(out, d.statusForMessage(ctx, msg))
 	}
 	return out
 }
 
 // unsubscribeFromMessage carries out the unsubscribe for one message
-// (internal id). The click itself is the consent — nothing fires on
-// open or sync, only here.
+// (internal id). The confirmed click is the consent — nothing fires on
+// open or sync, only here, after the frontend's confirm dialog.
 func (d *unsubscribeDeps) unsubscribeFromMessage(ctx context.Context, messageID string) (*UnsubscribeResult, error) {
 	log := logging.WithComponent("app.unsubscribe")
 
@@ -172,7 +270,7 @@ func (d *unsubscribeDeps) unsubscribeFromMessage(ctx context.Context, messageID 
 	if strings.TrimSpace(msg.FromEmail) == "" {
 		return nil, fmt.Errorf("message has no sender to unsubscribe from")
 	}
-	st := d.statusForMessage(msg)
+	st := d.statusForMessage(ctx, msg)
 	if !st.Available {
 		return nil, fmt.Errorf("no unsubscribe information on this message")
 	}
@@ -183,7 +281,7 @@ func (d *unsubscribeDeps) unsubscribeFromMessage(ctx context.Context, messageID 
 		}, nil
 	}
 
-	target := unsubscribe.Resolve(msg.ListUnsubscribe, msg.ListUnsubscribePost, msg.FromEmail)
+	target := unsubscribe.ResolveWithBody(msg.ListUnsubscribe, msg.ListUnsubscribePost, msg.FromEmail, msg.BodyHTML)
 	res := &UnsubscribeResult{
 		Domain: target.Domain, DomainMismatch: target.DomainMismatch,
 		IsSpam: st.IsSpam, SenderEmail: msg.FromEmail, SenderName: msg.FromName,
@@ -221,6 +319,53 @@ func (d *unsubscribeDeps) unsubscribeFromMessage(ctx context.Context, messageID 
 	log.Info().Str("messageID", messageID).Str("method", res.Method).
 		Str("from", msg.FromEmail).Msg("Unsubscribed")
 	return res, nil
+}
+
+// unsubscribeViaMailto carries out the mailto unsubscribe for one
+// message (internal id), even when the preferred method is one-click
+// or browser: the mailto URI rides along on the parsed target, so a
+// failed one-click can offer "send the unsubscribe email instead"
+// without silently switching methods — the user picks it in the toast
+// action. It is never called on its own initiative.
+func (d *unsubscribeDeps) unsubscribeViaMailto(ctx context.Context, messageID string) (*UnsubscribeResult, error) {
+	log := logging.WithComponent("app.unsubscribe")
+
+	msg, err := d.messageStore.Get(messageID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get message: %w", err)
+	}
+	if msg == nil {
+		return nil, fmt.Errorf("message not found: %s", messageID)
+	}
+	if strings.TrimSpace(msg.FromEmail) == "" {
+		return nil, fmt.Errorf("message has no sender to unsubscribe from")
+	}
+	st := d.statusForMessage(ctx, msg)
+	if !st.Available {
+		return nil, fmt.Errorf("no unsubscribe information on this message")
+	}
+	if st.AlreadyUnsubscribed {
+		return &UnsubscribeResult{
+			Method: "already", Domain: st.Domain, DomainMismatch: st.DomainMismatch,
+			IsSpam: st.IsSpam, SenderEmail: msg.FromEmail, SenderName: msg.FromName,
+		}, nil
+	}
+	target := unsubscribe.ResolveWithBody(msg.ListUnsubscribe, msg.ListUnsubscribePost, msg.FromEmail, msg.BodyHTML)
+	if target.MailtoAddress == "" {
+		return nil, fmt.Errorf("no mailto unsubscribe address on this message")
+	}
+	if err := d.sendUnsubscribeEmail(ctx, msg, target); err != nil {
+		return nil, err
+	}
+	if err := d.messageStore.RecordUnsubscribeAction(msg.FromEmail, msg.AccountID, "mailto"); err != nil {
+		return nil, fmt.Errorf("unsubscribe email sent but failed to record: %w", err)
+	}
+	log.Info().Str("messageID", messageID).Str("method", "mailto").
+		Str("from", msg.FromEmail).Msg("Unsubscribed via mailto fallback")
+	return &UnsubscribeResult{
+		Method: "mailto", Domain: target.Domain, DomainMismatch: target.DomainMismatch,
+		IsSpam: st.IsSpam, SenderEmail: msg.FromEmail, SenderName: msg.FromName,
+	}, nil
 }
 
 // sendUnsubscribeEmail builds and sends the unsubscribe email for a
@@ -364,7 +509,7 @@ func (d *unsubscribeDeps) setSenderAutoDelete(senderEmail, accountID string, ena
 // GetUnsubscribeStatuses returns the unsubscribe status for each
 // message id.
 func (a *App) GetUnsubscribeStatuses(messageIDs []string) ([]*UnsubscribeStatus, error) {
-	return a.unsubscribeDeps().getStatuses(messageIDs), nil
+	return a.unsubscribeDeps().getStatuses(a.ctx, messageIDs), nil
 }
 
 // UnsubscribeFromMessage carries out the unsubscribe for one message
@@ -373,6 +518,15 @@ func (a *App) GetUnsubscribeStatuses(messageIDs []string) ([]*UnsubscribeStatus,
 // unsubscribe email from this account.
 func (a *App) UnsubscribeFromMessage(messageID string) (*UnsubscribeResult, error) {
 	return a.unsubscribeDeps().unsubscribeFromMessage(a.ctx, messageID)
+}
+
+// UnsubscribeViaMailto carries out the mailto unsubscribe for one
+// message (internal id) when the headers carry a mailto URI, even when
+// the preferred method is one-click or browser. Used by the frontend's
+// "send the unsubscribe email instead" toast action after a failed
+// one-click; never called on its own initiative.
+func (a *App) UnsubscribeViaMailto(messageID string) (*UnsubscribeResult, error) {
+	return a.unsubscribeDeps().unsubscribeViaMailto(a.ctx, messageID)
 }
 
 // UnsubscribeFollowUp applies the optional extras after an unsubscribe:
@@ -403,7 +557,7 @@ func (a *App) SetSenderAutoDelete(senderEmail string, accountID string, enabled 
 // unsubscribeDeps builds the shared unsubscribe service from the App's
 // stores. The App's Trash is used for the follow-up move.
 func (a *App) unsubscribeDeps() *unsubscribeDeps {
-	return &unsubscribeDeps{
+	d := &unsubscribeDeps{
 		messageStore: a.messageStore,
 		accountStore: a.accountStore,
 		folderStore:  a.folderStore,
@@ -413,6 +567,12 @@ func (a *App) unsubscribeDeps() *unsubscribeDeps {
 			a.ensureSendQueueService().RecordSentSaveFailure(accountID, subject, recipient, fromAddress, saveErr)
 		},
 	}
+	// Assign only when the engine exists: a typed nil *sync.Engine in
+	// the interface would read as non-nil and panic on use.
+	if a.syncEngine != nil {
+		d.headerSource = a.syncEngine
+	}
+	return d
 }
 
 // applyRules moves newly synced inbox mail from auto-delete senders

@@ -181,3 +181,4 @@ export function UnsubscribeFollowUp(arg1:string,arg2:boolean,arg3:boolean):Promi
 export function UnsubscribeFromMessage(arg1:string):Promise<app.UnsubscribeResult>;
 
 export function UnsubscribeFromSubscription(arg1:string,arg2:string):Promise<app.UnsubscribeResult>;
+export function UnsubscribeViaMailto(arg1:string):Promise<app.UnsubscribeResult>;
