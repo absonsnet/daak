@@ -108,6 +108,9 @@ export const GetUnsubscribeStatuses = (
 export const UnsubscribeFromMessage = (
   messageId: string
 ): Promise<app.UnsubscribeResult> => call('UnsubscribeFromMessage', messageId)
+export const UnsubscribeViaMailto = (
+  messageId: string
+): Promise<app.UnsubscribeResult> => call('UnsubscribeViaMailto', messageId)
 export const UnsubscribeFollowUp = (
   messageId: string,
   moveExisting: boolean,

@@ -17,6 +17,7 @@
   import { toasts } from '$lib/stores/toast'
   import { setFocusedPane, isInputElement, isComposerOpen } from '$lib/stores/keyboard.svelte'
   import { ConfirmDialog } from '$lib/components/ui/confirm-dialog'
+  import { ConfirmDialogRequester } from '$lib/confirmDialog.svelte'
   import MessageContextMenu from '$lib/components/common/MessageContextMenu.svelte'
   import { _ } from '$lib/i18n'
   import { isDialogGuardActive } from '$lib/stores/dialogGuard'
@@ -155,6 +156,9 @@
 
   // Delete confirmation state
   let showDeleteConfirm = $state(false)
+  // Confirm dialog for the unsubscribe flow (shared runUnsubscribeFlow
+  // resolves its promise; see $lib/confirmDialog).
+  const unsubscribeConfirm = new ConfirmDialogRequester()
 
   // Email reactions: quick emoji set only, no full picker.
   const QUICK_REACTIONS = ['👍', '❤️', '😂', '🎉', '😮', '😢', '🙏'] as const
@@ -1045,9 +1049,10 @@
   }
 
   // --- Unsubscribe (Phase C, Gmail behaviour) ---
-  // The click itself is the consent: one-click fires the silent POST
-  // at once, with no confirm dialog. The toast/follow-up flow lives in
-  // $lib/unsubscribe.ts, shared with the context menu.
+  // The confirm dialog is the consent: runUnsubscribeFlow shows it
+  // (method + target) before anything is sent or opened. The
+  // toast/follow-up flow lives in $lib/unsubscribe.ts, shared with the
+  // context menu.
   async function loadUnsubscribeStatuses() {
     if (!conversation?.messages) return
     try {
@@ -1072,6 +1077,8 @@
     unsubscribingIds = new Set([...unsubscribingIds, messageId])
     try {
       await runUnsubscribeFlow(messageId, {
+        status: st,
+        confirm: (req) => unsubscribeConfirm.request(req),
         onUnsubscribed: () => markUnsubscribed(messageId),
         onMoved: () => {
           // The message just left this folder: reload, and let the
@@ -1854,7 +1861,7 @@
                         {:else}
                           <button
                             class="text-xs px-2 py-0.5 rounded-full border transition-colors {unsubscribeStatuses[msg.id].isSpam ? 'border-amber-500/60 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10' : 'border-border text-muted-foreground hover:text-primary hover:border-primary/50'}"
-                            title={unsubscribeStatuses[msg.id].isSpam ? $_('viewer.unsubscribeSpamWarning', { values: { domain: unsubscribeStatuses[msg.id].domain } }) : $_('viewer.unsubscribeVia', { values: { domain: unsubscribeStatuses[msg.id].domain } })}
+                            title={unsubscribeStatuses[msg.id].fromBody ? $_('viewer.unsubscribeViaBody', { values: { domain: unsubscribeStatuses[msg.id].domain } }) : unsubscribeStatuses[msg.id].isSpam ? $_('viewer.unsubscribeSpamWarning', { values: { domain: unsubscribeStatuses[msg.id].domain } }) : $_('viewer.unsubscribeVia', { values: { domain: unsubscribeStatuses[msg.id].domain } })}
                             disabled={unsubscribingIds.has(msg.id)}
                             onclick={(e) => { e.stopPropagation(); handleUnsubscribe(msg.id) }}
                             onkeydown={(e) => e.stopPropagation()}
@@ -2300,4 +2307,14 @@
   variant="destructive"
   onConfirm={handleConfirmPermanentDelete}
   onCancel={() => showDeleteConfirm = false}
+/>
+
+<!-- Unsubscribe Confirmation Dialog (shared runUnsubscribeFlow) -->
+<ConfirmDialog
+  bind:open={unsubscribeConfirm.open}
+  title={unsubscribeConfirm.title}
+  description={unsubscribeConfirm.description}
+  confirmLabel={unsubscribeConfirm.confirmLabel}
+  onConfirm={unsubscribeConfirm.handleConfirm}
+  onCancel={unsubscribeConfirm.handleCancel}
 />

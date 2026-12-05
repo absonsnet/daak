@@ -27,6 +27,7 @@
   // @ts-ignore - wailsjs path
   import { account, app as appModels } from '../../../../wailsjs/go/models'
   import { runUnsubscribeFlow } from '$lib/unsubscribe'
+  import { ConfirmDialogRequester } from '$lib/confirmDialog.svelte'
   import { toasts } from '$lib/stores/toast'
   import { ConfirmDialog } from '$lib/components/ui/confirm-dialog'
   import FolderPickerDialog from './FolderPickerDialog.svelte'
@@ -94,6 +95,10 @@
 
   // Permanent delete confirmation
   let showDeleteConfirm = $state(false)
+
+  // Confirm dialog for the unsubscribe flow (shared runUnsubscribeFlow
+  // resolves its promise; see $lib/confirmDialog).
+  const unsubscribeConfirm = new ConfirmDialogRequester()
 
   // Folder picker dialog state
   let showFolderPicker = $state(false)
@@ -300,6 +305,8 @@
   async function handleUnsubscribe() {
     if (!unsubscribeStatus?.available || unsubscribeStatus.alreadyUnsubscribed) return
     await runUnsubscribeFlow(messageIds[0], {
+      status: unsubscribeStatus,
+      confirm: (req) => unsubscribeConfirm.request(req),
       onUnsubscribed: () => {
         if (unsubscribeStatus) unsubscribeStatus = { ...unsubscribeStatus, alreadyUnsubscribed: true }
       },
@@ -500,6 +507,16 @@
   variant="destructive"
   onConfirm={handleConfirmPermanentDelete}
   onCancel={() => (showDeleteConfirm = false)}
+/>
+
+<!-- Unsubscribe Confirmation Dialog (shared runUnsubscribeFlow) -->
+<ConfirmDialog
+  bind:open={unsubscribeConfirm.open}
+  title={unsubscribeConfirm.title}
+  description={unsubscribeConfirm.description}
+  confirmLabel={unsubscribeConfirm.confirmLabel}
+  onConfirm={unsubscribeConfirm.handleConfirm}
+  onCancel={unsubscribeConfirm.handleCancel}
 />
 
 <!-- Folder Picker Dialog -->

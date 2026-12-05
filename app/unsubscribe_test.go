@@ -140,7 +140,7 @@ func TestUnsubscribeOneClick(t *testing.T) {
 	if has, err := uta.app.messageStore.HasUnsubscribed("news@example.com", "acc-1"); err != nil || !has {
 		t.Fatalf("HasUnsubscribed = %v, err = %v, want true", has, err)
 	}
-	stList := uta.deps(nil).getStatuses([]string{"msg-1"})
+	stList := uta.deps(nil).getStatuses(context.Background(), []string{"msg-1"})
 	if len(stList) != 1 {
 		t.Fatalf("getStatuses = %d, want 1", len(stList))
 	}
@@ -284,7 +284,7 @@ func TestUnsubscribeStatusRules(t *testing.T) {
 	uta.seedMessage(t, "plain-1", "inbox-1", "friend@example.com", "", false)
 	uta.seedMessage(t, "mismatch-1", "inbox-1", "news@example.com", "<https://tracker.other.com/unsub>", false)
 
-	stList := uta.deps(nil).getStatuses([]string{"inbox-1", "spam-1", "sent-1", "plain-1", "mismatch-1"})
+	stList := uta.deps(nil).getStatuses(context.Background(), []string{"inbox-1", "spam-1", "sent-1", "plain-1", "mismatch-1"})
 	st := make(map[string]*UnsubscribeStatus, len(stList))
 	for _, s := range stList {
 		st[s.MessageID] = s
@@ -484,5 +484,245 @@ func TestApplySenderRules(t *testing.T) {
 	d.applyRules("acc-1", "spam-1")
 	if m, _ := uta.app.messageStore.Get("msg-4"); m.FolderID != "spam-1" {
 		t.Errorf("spam copy folder after spam apply = %q, want spam-1", m.FolderID)
+	}
+}
+
+// --- Header backfill + body-link fallback + mailto fallback ---------------
+
+// fakeHeaderSource is a headerBackfillSource returning canned headers.
+type fakeHeaderSource struct {
+	header   string
+	oneClick bool
+	err      error
+	calls    int
+}
+
+func (f *fakeHeaderSource) FetchMessageHeaders(_ context.Context, _, _ string, _ uint32) ([]byte, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []byte("List-Unsubscribe: " + f.header + "\r\n"), nil
+}
+
+func (f *fakeHeaderSource) ExtractListUnsubscribe(_ []byte) (string, bool) {
+	return f.header, f.oneClick
+}
+
+// seedBodyMessage inserts a message row with a stored HTML body and no
+// List-Unsubscribe headers (category NULL, like pre-migration mail).
+func (uta *unsubscribeTestApp) seedBodyMessage(t *testing.T, id, folderID, fromEmail, bodyHTML string) {
+	t.Helper()
+	uta.uidSeq++
+	_, err := uta.db.Exec(`INSERT INTO messages (id, account_id, folder_id, uid, message_id, subject, from_name, from_email, to_list, date, body_html, list_unsubscribe, list_unsubscribe_post) VALUES (?, 'acc-1', ?, ?, ?, 'Newsletter', 'News', ?, ?, ?, ?, '', 0)`,
+		id, folderID, uta.uidSeq, "<"+id+"@example.com>", fromEmail, addrListJSON(t, "me@example.com"), time.Now().UTC(), bodyHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUnsubscribeHeaderBackfill(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+	uta.seedMessage(t, "msg-1", "inbox-1", "news@example.com", "", false)
+
+	src := &fakeHeaderSource{
+		header:   "<https://news.example.com/u/1>, <mailto:unsub@example.com?subject=x>",
+		oneClick: true,
+	}
+	d := uta.deps(nil)
+	d.headerSource = src
+
+	stList := d.getStatuses(context.Background(), []string{"msg-1"})
+	if len(stList) != 1 {
+		t.Fatalf("getStatuses = %d, want 1", len(stList))
+	}
+	st := stList[0]
+	if !st.Available || st.Method != "one_click" || st.Target != "news.example.com" {
+		t.Fatalf("status = %+v, want available one_click to news.example.com", st)
+	}
+	if !st.HasMailto {
+		t.Errorf("HasMailto = false, want true (header also carries mailto)")
+	}
+	// Persisted via UpdateEnrichment: the row now carries the headers
+	// and a category, so the next status call does not re-fetch.
+	m, err := uta.app.messageStore.Get("msg-1")
+	if err != nil || m == nil {
+		t.Fatalf("Get(msg-1): %v", err)
+	}
+	if !strings.Contains(m.ListUnsubscribe, "news.example.com") {
+		t.Errorf("stored list_unsubscribe = %q, want the recovered header", m.ListUnsubscribe)
+	}
+	if !m.ListUnsubscribePost {
+		t.Errorf("stored list_unsubscribe_post = false, want true")
+	}
+	if m.Category == "" {
+		t.Errorf("stored category still empty, want the row marked enriched")
+	}
+	d.getStatuses(context.Background(), []string{"msg-1"})
+	if src.calls != 1 {
+		t.Errorf("header fetch called %d times, want 1 (persisted rows are not re-fetched)", src.calls)
+	}
+}
+
+func TestUnsubscribeHeaderBackfillNoHeader(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+	uta.seedMessage(t, "msg-1", "inbox-1", "friend@example.com", "", false)
+
+	src := &fakeHeaderSource{header: "", oneClick: false}
+	d := uta.deps(nil)
+	d.headerSource = src
+
+	stList := d.getStatuses(context.Background(), []string{"msg-1"})
+	if len(stList) != 1 || stList[0].Available {
+		t.Fatalf("status = %+v, want unavailable (sender sends no List-Unsubscribe)", stList)
+	}
+	// The row is still marked enriched, so the next open does not
+	// fetch again.
+	m, _ := uta.app.messageStore.Get("msg-1")
+	if m.Category == "" {
+		t.Errorf("stored category still empty, want the row marked enriched after a header fetch")
+	}
+	d.getStatuses(context.Background(), []string{"msg-1"})
+	if src.calls != 1 {
+		t.Errorf("header fetch called %d times, want 1", src.calls)
+	}
+}
+
+func TestUnsubscribeHeaderBackfillFailureRetries(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+	uta.seedMessage(t, "msg-1", "inbox-1", "news@example.com", "", false)
+
+	src := &fakeHeaderSource{err: fmt.Errorf("offline")}
+	d := uta.deps(nil)
+	d.headerSource = src
+
+	stList := d.getStatuses(context.Background(), []string{"msg-1"})
+	if len(stList) != 1 || stList[0].Available {
+		t.Fatalf("status = %+v, want unavailable on fetch failure", stList)
+	}
+	// Nothing persisted: the row stays pre-migration, so the next
+	// status call retries the fetch.
+	m, _ := uta.app.messageStore.Get("msg-1")
+	if m.Category != "" {
+		t.Errorf("stored category = %q, want empty (failed backfill persists nothing)", m.Category)
+	}
+	d.getStatuses(context.Background(), []string{"msg-1"})
+	if src.calls != 2 {
+		t.Errorf("header fetch called %d times, want 2 (failed backfill retries)", src.calls)
+	}
+}
+
+func TestUnsubscribeHeaderBackfillSkippedWhenEnriched(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+	uta.seedMessage(t, "msg-1", "inbox-1", "news@example.com", "", false)
+	if _, err := uta.db.Exec(`UPDATE messages SET category = 'personal' WHERE id = 'msg-1'`); err != nil {
+		t.Fatal(err)
+	}
+
+	src := &fakeHeaderSource{header: "<https://news.example.com/u/1>", oneClick: true}
+	d := uta.deps(nil)
+	d.headerSource = src
+
+	stList := d.getStatuses(context.Background(), []string{"msg-1"})
+	if len(stList) != 1 || stList[0].Available {
+		t.Fatalf("status = %+v, want unavailable (already-enriched rows are never re-fetched)", stList)
+	}
+	if src.calls != 0 {
+		t.Errorf("header fetch called %d times, want 0", src.calls)
+	}
+}
+
+func TestUnsubscribeBodyLinkFallback(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+	uta.seedBodyMessage(t, "msg-1", "inbox-1", "deals@shop.example",
+		`<html><body><p>Thanks for reading.</p><a href="https://shop.example.com/optout">Unsubscribe</a></body></html>`)
+
+	stList := uta.deps(nil).getStatuses(context.Background(), []string{"msg-1"})
+	if len(stList) != 1 {
+		t.Fatalf("getStatuses = %d, want 1", len(stList))
+	}
+	st := stList[0]
+	if !st.Available || st.Method != "browser" || !st.FromBody {
+		t.Fatalf("status = %+v, want available browser from body", st)
+	}
+	if st.Target != "shop.example.com" || st.Domain != "shop.example.com" {
+		t.Fatalf("status = %+v, want target/domain shop.example.com", st)
+	}
+
+	// The click opens the body link in the browser.
+	res, err := uta.deps(nil).unsubscribeFromMessage(context.Background(), "msg-1")
+	if err != nil {
+		t.Fatalf("unsubscribeFromMessage() error = %v", err)
+	}
+	if res.Method != "browser" || res.URL != "https://shop.example.com/optout" {
+		t.Fatalf("result = %+v, want browser to the body link", res)
+	}
+
+	// The body link is never persisted as a header and never feeds
+	// the Automated/Personal classification.
+	m, _ := uta.app.messageStore.Get("msg-1")
+	if m.ListUnsubscribe != "" {
+		t.Errorf("stored list_unsubscribe = %q, want empty (body links are not headers)", m.ListUnsubscribe)
+	}
+	if m.Category != "" {
+		t.Errorf("stored category = %q, want empty (body links must not classify)", m.Category)
+	}
+}
+
+func TestUnsubscribeBodyLinkHrefOnlyIgnored(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+	uta.seedBodyMessage(t, "msg-1", "inbox-1", "deals@shop.example",
+		`<html><body><a href="https://shop.example.com/unsubscribe/x">click here</a></body></html>`)
+
+	stList := uta.deps(nil).getStatuses(context.Background(), []string{"msg-1"})
+	if len(stList) != 1 || stList[0].Available {
+		t.Fatalf("status = %+v, want unavailable (href-only body link)", stList)
+	}
+}
+
+func TestUnsubscribeViaMailtoAfterOneClickFailure(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+
+	// One-click endpoint answers 410: the click fails.
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusGone)
+	}))
+	defer srv.Close()
+
+	uta.seedMessage(t, "msg-1", "inbox-1", "news@example.com",
+		"<"+srv.URL+"/unsub>, <mailto:unsub@example.com?subject=unsub-1>", true)
+
+	if _, err := uta.deps(srv.Client()).unsubscribeFromMessage(context.Background(), "msg-1"); err == nil {
+		t.Fatal("unsubscribeFromMessage() to a 410 endpoint succeeded, want error")
+	}
+	if len(uta.sent) != 0 {
+		t.Fatalf("sent %d messages before the fallback, want 0", len(uta.sent))
+	}
+
+	// The offered mailto fallback sends the email instead.
+	res, err := uta.deps(nil).unsubscribeViaMailto(context.Background(), "msg-1")
+	if err != nil {
+		t.Fatalf("unsubscribeViaMailto() error = %v", err)
+	}
+	if res.Method != "mailto" {
+		t.Fatalf("Method = %q, want mailto", res.Method)
+	}
+	if len(uta.sent) != 1 {
+		t.Fatalf("sent %d messages, want 1", len(uta.sent))
+	}
+	if uta.sent[0].recipients[0] != "unsub@example.com" {
+		t.Fatalf("sent to %v, want unsub@example.com", uta.sent[0].recipients)
+	}
+	if has, err := uta.app.messageStore.HasUnsubscribed("news@example.com", "acc-1"); err != nil || !has {
+		t.Fatalf("HasUnsubscribed = %v, err = %v, want true", has, err)
+	}
+}
+
+func TestUnsubscribeViaMailtoWithoutMailto(t *testing.T) {
+	uta := newUnsubscribeTestApp(t)
+	uta.seedMessage(t, "msg-1", "inbox-1", "news@example.com", "<https://news.example.com/unsub>", false)
+
+	if _, err := uta.deps(nil).unsubscribeViaMailto(context.Background(), "msg-1"); err == nil {
+		t.Fatal("unsubscribeViaMailto() without a mailto URI succeeded, want error")
 	}
 }

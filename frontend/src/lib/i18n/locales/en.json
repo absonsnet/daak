@@ -289,7 +289,15 @@
     "unsubscribeMovedExisting": "Existing mail from {sender} moved to Trash",
     "unsubscribeAutoDeleteOn": "Future mail from {sender} will be auto-deleted",
     "unsubscribeFailed": "Failed to unsubscribe",
-    "unsubscribeFollowUpFailed": "Failed to apply the follow-up option"
+    "unsubscribeFollowUpFailed": "Failed to apply the follow-up option",
+    "unsubscribeConfirmTitle": "Unsubscribe from this mailing list?",
+    "unsubscribeConfirmOneClick": "An unsubscribe request will be sent automatically to {target}.",
+    "unsubscribeConfirmMailto": "An unsubscribe email will be sent from your account to {target}.",
+    "unsubscribeConfirmBrowser": "The unsubscribe page on {target} will open in your browser.",
+    "unsubscribeConfirmBody": "The unsubscribe link found in this message ({target}) will open in your browser.",
+    "unsubscribeOneClickFailed": "One-click unsubscribe failed",
+    "unsubscribeSendEmailInstead": "Send unsubscribe email instead",
+    "unsubscribeViaBody": "Unsubscribe via a link in this message ({domain})"
   },
   "composer": {
     "newMessage": "New Message",

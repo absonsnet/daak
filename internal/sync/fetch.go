@@ -1207,6 +1207,25 @@ func (e *Engine) FetchRawMessage(ctx context.Context, accountID, folderID string
 	return raw, err
 }
 
+// FetchMessageHeaders fetches only the RFC822 header block of a message
+// (BODY.PEEK[HEADER]). Used to backfill header-derived fields on demand
+// for mail synced before the List-Unsubscribe columns existed — the
+// full body is never fetched for this.
+func (e *Engine) FetchMessageHeaders(ctx context.Context, accountID, folderID string, uid uint32) ([]byte, error) {
+	raw, _, err := e.fetchBodySection(ctx, accountID, folderID, uid, imap.PartSpecifierHeader)
+	return raw, err
+}
+
+// ExtractListUnsubscribe returns the List-Unsubscribe header value and
+// whether RFC 8058 one-click is advertised (a List-Unsubscribe-Post
+// marker plus a header value) from raw message (or header-only) bytes.
+func (e *Engine) ExtractListUnsubscribe(raw []byte) (header string, oneClick bool) {
+	header = e.headerValue(raw, "List-Unsubscribe")
+	post := e.headerValue(raw, "List-Unsubscribe-Post")
+	oneClick = header != "" && strings.Contains(strings.ToLower(post), "one-click")
+	return header, oneClick
+}
+
 // FetchRawMessageWithTruncation is FetchRawMessage plus whether the
 // returned bytes were cut at the 50 MB cap (R20). The literal is read
 // with a maxMessageSize+1 limit and trimmed by capRawBytes, so a message
@@ -1214,6 +1233,13 @@ func (e *Engine) FetchRawMessage(ctx context.Context, accountID, folderID string
 // uses this to disclose a cut source; other callers use FetchRawMessage
 // and ignore the flag.
 func (e *Engine) FetchRawMessageWithTruncation(ctx context.Context, accountID, folderID string, uid uint32) ([]byte, bool, error) {
+	return e.fetchBodySection(ctx, accountID, folderID, uid, imap.PartSpecifierNone)
+}
+
+// fetchBodySection fetches a single BODY.PEEK[<specifier>] section of a
+// message. FetchRawMessageWithTruncation is the full-message case
+// (PartSpecifierNone); FetchMessageHeaders is the header-only case.
+func (e *Engine) fetchBodySection(ctx context.Context, accountID, folderID string, uid uint32, specifier imap.PartSpecifier) ([]byte, bool, error) {
 	// UID 0 is never a real server UID (a just-moved message has no server
 	// UID yet — see GetMessageUIDAndFolder). Refuse rather than issuing a
 	// fetch the server cannot answer.
@@ -1250,7 +1276,7 @@ func (e *Engine) FetchRawMessageWithTruncation(ctx context.Context, accountID, f
 	fetchOptions := &imap.FetchOptions{
 		BodySection: []*imap.FetchItemBodySection{
 			{
-				Specifier: imap.PartSpecifierNone,
+				Specifier: specifier,
 				Peek:      true,
 			},
 		},
