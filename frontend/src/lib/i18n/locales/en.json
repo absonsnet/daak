@@ -706,7 +706,27 @@
     "github": "GitHub",
     "privacyPolicy": "Privacy Policy",
     "termsOfUse": "Terms of Use",
-    "failedToLoad": "Failed to load app information"
+    "failedToLoad": "Failed to load app information",
+    "checkForUpdates": "Check for updates",
+    "checkingForUpdates": "Checking for updates…",
+    "upToDate": "You are using the latest version ({version})",
+    "updateAvailable": "Version {version} is available",
+    "fileName": "File: {name}",
+    "downloadUpdate": "Download update",
+    "downloadingUpdate": "Downloading update…",
+    "downloadProgress": "{downloaded} of {total} ({percent}%)",
+    "downloadingUnknownSize": "{downloaded} downloaded",
+    "downloadComplete": "Update downloaded",
+    "downloadedTo": "Saved to {path}",
+    "openFile": "Open file",
+    "checkFailed": "Could not check for updates",
+    "downloadFailed": "Download failed",
+    "openFailed": "Could not open the downloaded file",
+    "retry": "Try again"
+  },
+  "updateCheck": {
+    "updateAvailable": "Daak {version} is available",
+    "viewUpdate": "View update"
   },
   "account": {
     "addTitle": "Add Email Account",

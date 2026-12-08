@@ -246,6 +246,10 @@ export function CancelOAuthFlow() {
   return window['go']['app']['App']['CancelOAuthFlow']();
 }
 
+export function CheckForUpdate() {
+  return window['go']['app']['App']['CheckForUpdate']();
+}
+
 export function CheckNotificationDeniedNotice() {
   return window['go']['app']['App']['CheckNotificationDeniedNotice']();
 }
@@ -432,6 +436,10 @@ export function DownloadBergamotModel(arg1, arg2) {
 
 export function DownloadEncryptedAttachment(arg1, arg2, arg3) {
   return window['go']['app']['App']['DownloadEncryptedAttachment'](arg1, arg2, arg3);
+}
+
+export function DownloadUpdate(arg1) {
+  return window['go']['app']['App']['DownloadUpdate'](arg1);
 }
 
 export function EmptySpam(arg1, arg2) {
@@ -1316,6 +1324,10 @@ export function OpenAttachment(arg1) {
 
 export function OpenComposerWindow(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['app']['App']['OpenComposerWindow'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function OpenDownloadedFile(arg1) {
+  return window['go']['app']['App']['OpenDownloadedFile'](arg1);
 }
 
 export function OpenEncryptedAttachment(arg1, arg2) {
