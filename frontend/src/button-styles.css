@@ -18,6 +18,23 @@
  * exist, their order, or their icons. It loads after app.css so these
  * rules win over the Tailwind utility classes on the same buttons.
  *
+ * 1280px follow-up: at the normal 1280px layout (48px rail + 240px
+ * sidebar + 420px list pane + ~572px viewer pane) the labelled rows do
+ * not fit with full labels, so three things changed here. (1) Short
+ * labels: the label spans use short i18n strings (Read, Spam, Move,
+ * Unstar, Delete) while titles and aria-labels keep the full wording.
+ * (2) Tighter spacing in the labelled styles and 8px bar padding, so
+ * more fits. (3) Subset labelling: in KMail/Outlook only the primary
+ * actions keep labels at normal widths (viewer: Reply, Reply All,
+ * Archive, Delete; list: Archive, Delete) — the rest stay icon-only
+ * until the container is wide enough for every label (viewer 900px,
+ * list 600px), when the full labels return. Claws labels every button
+ * at normal widths; Geary labels Archive only, as in the reference.
+ * The viewer bar's secondary group (Expand All / Collapse All / Focus
+ * thread / Print) moved behind a "More" menu in ConversationViewer,
+ * because the 14-button bar overflowed its pane in every style,
+ * including Default — that clipping was a bug, not a feature.
+ *
  * By ABSONS Technologies.
  */
 
@@ -123,7 +140,7 @@
 }
 
 [data-button-style='geary'] .daak-tb-row > .daak-tb-btn {
-  padding: 6px 9px;
+  padding: 6px 6px;
   gap: 0;
   border: 1px solid var(--geary-border);
   border-radius: 0;
@@ -199,8 +216,8 @@
    to the buttons, so the rollout gives the toolbar containers the strip
    background; the sample shows the buttons on the app background. */
 [data-button-style='kmail'] .daak-tb-btn {
-  padding: 4px 8px;
-  gap: 6px;
+  padding: 4px 5px;
+  gap: 4px;
   border: 1px solid transparent;
   border-radius: 4px;
   background-color: transparent;
@@ -230,8 +247,8 @@
 }
 
 [data-button-style='kmail'] .daak-tb-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   color: hsl(var(--foreground));
 }
 
@@ -248,7 +265,7 @@
    the KMail note above. */
 [data-button-style='claws'] .daak-tb-btn {
   flex-direction: column;
-  padding: 4px 8px 3px;
+  padding: 4px 4px 3px;
   gap: 2px;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -310,8 +327,8 @@
 }
 
 [data-button-style='outlook'] .daak-tb-btn {
-  padding: 5px 10px;
-  gap: 6px;
+  padding: 4px 5px;
+  gap: 4px;
   border: 1px solid transparent;
   border-radius: 4px;
   background-color: transparent;
@@ -358,8 +375,8 @@
 }
 
 [data-button-style='outlook'] .daak-tb-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   color: hsl(var(--foreground));
 }
 
@@ -489,6 +506,63 @@
   display: none;
 }
 
+/* --- Tighter bar padding in the labelled styles ------------------------- */
+/* The list/viewer bars carry Tailwind px-4 (16px) in the markup. 8px
+   buys 16px of label room per bar at the normal layout, and matches the
+   compact toolbars of the real clients. Default keeps px-4. */
+[data-button-style='geary'] .daak-tb-listbar,
+[data-button-style='geary'] .daak-tb-viewerbar,
+[data-button-style='kmail'] .daak-tb-listbar,
+[data-button-style='kmail'] .daak-tb-viewerbar,
+[data-button-style='claws'] .daak-tb-listbar,
+[data-button-style='claws'] .daak-tb-viewerbar,
+[data-button-style='outlook'] .daak-tb-listbar,
+[data-button-style='outlook'] .daak-tb-viewerbar {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+/* --- Subset labelling: KMail / Outlook at normal widths ----------------- */
+/* A fully labelled KMail/Outlook row does not fit its pane at 1280px even
+   with short labels (viewer left group alone needs ~670px of a 556px
+   bar; the list row ~410px of a 404px bar), so at normal widths only
+   the primary actions keep labels and the rest stay icon-only. The
+   full labels return as soon as the container is wide enough for them
+   (viewer 900px, list 600px) — widen the window or drag the pane wider
+   and every button is labelled again. Which actions keep labels is
+   keyed off data-tb-action, not the translated text. */
+@container viewerbar (max-width: 899px) {
+  [data-button-style='kmail'] .daak-tb-viewerbar .daak-tb-btn .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-viewerbar .daak-tb-btn .daak-tb-label {
+    display: none;
+  }
+
+  [data-button-style='kmail'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='reply'] .daak-tb-label,
+  [data-button-style='kmail'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='reply-all'] .daak-tb-label,
+  [data-button-style='kmail'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='archive'] .daak-tb-label,
+  [data-button-style='kmail'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='delete'] .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='reply'] .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='reply-all'] .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='archive'] .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-viewerbar .daak-tb-btn[data-tb-action='delete'] .daak-tb-label {
+    display: inline;
+  }
+}
+
+@container listbar (max-width: 599px) {
+  [data-button-style='kmail'] .daak-tb-listbar .daak-tb-btn .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-listbar .daak-tb-btn .daak-tb-label {
+    display: none;
+  }
+
+  [data-button-style='kmail'] .daak-tb-listbar .daak-tb-btn[data-tb-action='archive'] .daak-tb-label,
+  [data-button-style='kmail'] .daak-tb-listbar .daak-tb-btn[data-tb-action='delete'] .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-listbar .daak-tb-btn[data-tb-action='archive'] .daak-tb-label,
+  [data-button-style='outlook'] .daak-tb-listbar .daak-tb-btn[data-tb-action='delete'] .daak-tb-label {
+    display: inline;
+  }
+}
+
 /* --- Narrow windows: icon-only fallback -------------------------------- */
 /* Below 760px the labelled rows would overflow, so every label hides and
    the rows fall back to icons only. Placed last with !important so it
@@ -501,14 +575,26 @@
 
 /* --- Pane-width fallback: hide labels that do not fit ------------------- */
 /* The 760px window rule is not enough on its own: the toolbars live in
-   panes (message list 420px, viewer ~540px at a 1280px window), so a
+   panes (message list 420px, viewer ~572px at a 1280px window), so a
    labelled row can overflow even in a wide window. Each toolbar container
    is a query container, and labels hide when that container is narrower
    than the row needs with labels. Thresholds are the rows' intrinsic
    widths with labels, measured in the sandbox's wide fallback font, so
    they err on the safe side — labels appear as soon as there is room
    (widen a pane or the window) and no button is ever lost. The Claws
-   composer needs no rule: its labels are off by design. */
+   composer needs no rule: its labels are off by design.
+ *
+ * The numbers below are the widths at the normal layout: the viewer
+ * threshold covers the labelled primary actions plus the More button,
+ * the list threshold the labelled actions plus the selection group.
+ * Container queries compare against the container's CONTENT width (bar
+ * width minus its 16px of horizontal padding), so at the normal 1280px
+ * layout the compared widths are 404px (list) and 556px (viewer) —
+ * every threshold below sits under its compared width and the labels
+ * show. They are set conservatively: the worst toggle case in Claws
+ * (Unread / Unstar / Not Spam together) still fits at 1280px, with the
+ * selection count text truncating a little ("3 sel…", count intact)
+ * rather than any button being lost. */
 .daak-tb-listbar,
 .daak-tb-viewerbar,
 .daak-tb-composer {
@@ -527,53 +613,53 @@
   container-name: composerbar;
 }
 
-/* Message-list bar: intrinsic widths with labels — Geary 458, KMail 745,
-   Claws 555, Outlook 773. */
-@container listbar (max-width: 457px) {
+/* Message-list bar: intrinsic widths with labels — Geary 398, KMail 399,
+   Claws 397, Outlook 399. */
+@container listbar (max-width: 398px) {
   [data-button-style='geary'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }
 }
 
-@container listbar (max-width: 744px) {
+@container listbar (max-width: 399px) {
   [data-button-style='kmail'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }
 }
 
-@container listbar (max-width: 554px) {
+@container listbar (max-width: 397px) {
   [data-button-style='claws'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }
 }
 
-@container listbar (max-width: 772px) {
+@container listbar (max-width: 399px) {
   [data-button-style='outlook'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }
 }
 
-/* Viewer bar: intrinsic widths with labels — Geary 665, KMail 1373,
-   Claws 930, Outlook 1429. */
-@container viewerbar (max-width: 664px) {
+/* Viewer bar: intrinsic widths with labels — Geary 419, KMail 504,
+   Claws 478, Outlook 504. */
+@container viewerbar (max-width: 419px) {
   [data-button-style='geary'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }
 }
 
-@container viewerbar (max-width: 1372px) {
+@container viewerbar (max-width: 504px) {
   [data-button-style='kmail'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }
 }
 
-@container viewerbar (max-width: 929px) {
+@container viewerbar (max-width: 478px) {
   [data-button-style='claws'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }
 }
 
-@container viewerbar (max-width: 1428px) {
+@container viewerbar (max-width: 504px) {
   [data-button-style='outlook'] .daak-tb-btn .daak-tb-label {
     display: none !important;
   }

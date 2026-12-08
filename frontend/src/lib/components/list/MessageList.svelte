@@ -2403,12 +2403,13 @@
       <div class="flex items-center gap-1 shrink-0 daak-tb-row">
         <button
           class="p-1.5 shrink-0 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="read"
           title={selectedMajorityRead ? $_('contextMenu.markAsUnread') : $_('contextMenu.markAsRead')}
           aria-label={selectedMajorityRead ? $_('contextMenu.markAsUnread') : $_('contextMenu.markAsRead')}
           onclick={selectedMajorityRead ? handleBulkMarkUnread : handleBulkMarkRead}
         >
           <Icon icon={selectedMajorityRead ? "mdi:email-outline" : "mdi:email-open-outline"} class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{selectedMajorityRead ? $_('contextMenu.markAsUnread') : $_('contextMenu.markAsRead')}</span>
+          <span class="daak-tb-label">{selectedMajorityRead ? $_('contextMenu.unreadLabel') : $_('contextMenu.readLabel')}</span>
         </button>
         <button
           class="p-1.5 shrink-0 rounded-md hover:bg-muted transition-colors daak-tb-btn"
@@ -2422,33 +2423,37 @@
         </button>
         <button
           class="p-1.5 shrink-0 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="delete"
           title={$_(isTrashFolder ? 'contextMenu.deletePermanently' : 'contextMenu.delete')}
           aria-label={$_(isTrashFolder ? 'contextMenu.deletePermanently' : 'contextMenu.delete')}
           onclick={handleBulkDelete}
         >
           <Icon icon={isTrashFolder ? 'mdi:delete-forever' : 'mdi:delete-outline'} class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{$_(isTrashFolder ? 'contextMenu.deletePermanently' : 'contextMenu.delete')}</span>
+          <span class="daak-tb-label">{$_('contextMenu.deleteLabel')}</span>
         </button>
         <button
           class="p-1.5 shrink-0 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="spam"
           title={$_(isSpamFolder ? 'contextMenu.markAsNotSpam' : 'contextMenu.markAsSpam')}
           aria-label={$_(isSpamFolder ? 'contextMenu.markAsNotSpam' : 'contextMenu.markAsSpam')}
           onclick={handleBulkSpam}
         >
           <Icon icon={isSpamFolder ? 'mdi:email-check-outline' : 'mdi:alert-octagon-outline'} class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{$_(isSpamFolder ? 'contextMenu.markAsNotSpam' : 'contextMenu.markAsSpam')}</span>
+          <span class="daak-tb-label">{$_(isSpamFolder ? 'contextMenu.notSpamLabel' : 'contextMenu.spamLabel')}</span>
         </button>
         <button
           class="p-1.5 shrink-0 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="move"
           title={$_('contextMenu.moveTo')}
           aria-label={$_('contextMenu.moveTo')}
           onclick={openBulkMoveTo}
         >
           <Icon icon="mdi:folder-move-outline" class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{$_('contextMenu.moveTo')}</span>
+          <span class="daak-tb-label">{$_('contextMenu.moveLabel')}</span>
         </button>
         <button
           class="p-1.5 shrink-0 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="star"
           title={$_(selectedHasUnstarred ? 'contextMenu.star' : 'contextMenu.removeStar')}
           aria-label={$_(selectedHasUnstarred ? 'contextMenu.star' : 'contextMenu.removeStar')}
           onclick={handleBulkToggleStar}
@@ -2457,7 +2462,7 @@
             icon={selectedHasUnstarred ? 'mdi:star-outline' : 'mdi:star'}
             class="w-5 h-5 {selectedHasUnstarred ? 'text-muted-foreground' : 'text-yellow-500'}"
           />
-          <span class="daak-tb-label">{$_(selectedHasUnstarred ? 'contextMenu.star' : 'contextMenu.removeStar')}</span>
+          <span class="daak-tb-label">{$_(selectedHasUnstarred ? 'contextMenu.star' : 'contextMenu.unstarLabel')}</span>
         </button>
       </div>
     {:else}

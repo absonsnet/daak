@@ -171,6 +171,7 @@
   let reactionsByMessage = $state<Record<string, appModels.MessageReaction[]>>({})
   let reactionPickerOpen = $state(false)
   let reactionPickerMessageId = $state<string | null>(null)
+  let moreMenuOpen = $state(false)
   let sendingReaction = $state(false)
   let removingReactionIds = $state<Set<string>>(new Set())
 
@@ -1625,6 +1626,7 @@
         {#if showBackButton}
           <button
             class="p-2 rounded-md hover:bg-muted transition-colors mr-1 daak-tb-btn"
+            data-tb-action="back"
             title={$_('responsive.back')}
             aria-label={$_('aria.backToList')}
             onclick={onBack}
@@ -1636,6 +1638,7 @@
         {/if}
         <button
           class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="reply"
           title={$_('viewer.reply')}
           onclick={handleReply}
         >
@@ -1644,6 +1647,7 @@
         </button>
         <button
           class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="reply-all"
           title={$_('viewer.replyAll')}
           onclick={handleReplyAll}
         >
@@ -1652,6 +1656,7 @@
         </button>
         <button
           class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="forward"
           title={$_('viewer.forward')}
           onclick={handleForward}
         >
@@ -1663,6 +1668,7 @@
         <div class="relative">
           <button
             class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+            data-tb-action="react"
             class:bg-muted={reactionPickerOpen}
             title={$_('viewer.react')}
             aria-label={$_('viewer.react')}
@@ -1704,76 +1710,109 @@
         </button>
         <button
           class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="delete"
           title={$_(isTrashFolder ? 'viewer.deletePermanently' : 'viewer.delete')}
           onclick={handleDelete}
         >
           <Icon icon={isTrashFolder ? 'mdi:delete-forever' : 'mdi:delete-outline'} class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{$_(isTrashFolder ? 'viewer.deletePermanently' : 'viewer.delete')}</span>
+          <span class="daak-tb-label">{$_('viewer.deleteLabel')}</span>
         </button>
         <button
           class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="spam"
           title={$_(isSpamFolder ? 'viewer.markAsNotSpam' : 'viewer.markAsSpam')}
           onclick={handleSpam}
         >
           <Icon icon={isSpamFolder ? 'mdi:email-check-outline' : 'mdi:alert-octagon-outline'} class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{$_(isSpamFolder ? 'viewer.markAsNotSpam' : 'viewer.markAsSpam')}</span>
+          <span class="daak-tb-label">{$_(isSpamFolder ? 'viewer.notSpamLabel' : 'viewer.spamLabel')}</span>
         </button>
 
         <div class="w-px h-5 bg-border mx-1"></div>
 
         <button
           class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="star"
           title={$_(allStarred ? 'viewer.removeStar' : 'viewer.star')}
           onclick={handleStar}
         >
           <Icon icon={allStarred ? 'mdi:star' : 'mdi:star-outline'} class="w-5 h-5 {allStarred ? 'text-yellow-500' : 'text-muted-foreground'}" />
-          <span class="daak-tb-label">{$_(allStarred ? 'viewer.removeStar' : 'viewer.star')}</span>
+          <span class="daak-tb-label">{$_(allStarred ? 'viewer.unstarLabel' : 'viewer.star')}</span>
         </button>
         <button
           class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="read"
           title={$_(allRead ? 'viewer.markAsUnread' : 'viewer.markAsRead')}
           onclick={handleMarkRead}
         >
           <Icon icon={allRead ? 'mdi:email-open-outline' : 'mdi:email-outline'} class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{$_(allRead ? 'viewer.markAsUnread' : 'viewer.markAsRead')}</span>
+          <span class="daak-tb-label">{$_(allRead ? 'viewer.unreadLabel' : 'viewer.readLabel')}</span>
         </button>
       </div>
 
       <div class="flex items-center gap-2 daak-tb-row">
-        {#if conversation.messages && conversation.messages.length > 1}
+        <!-- Overflow menu: the secondary actions (Expand / Collapse /
+             Focus thread / Print) live here instead of a second button
+             group, so the whole bar fits its pane at the normal window
+             width. The four actions were previously clipped off the
+             right edge in every style, including Default. -->
+        <div class="relative">
           <button
             class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
-            title={$_('viewer.expandAll')}
-            onclick={expandAll}
+            data-tb-action="more"
+            title={$_('viewer.moreActions')}
+            aria-label={$_('viewer.moreActions')}
+            aria-haspopup="menu"
+            aria-expanded={moreMenuOpen}
+            onclick={() => { moreMenuOpen = !moreMenuOpen }}
           >
-            <Icon icon="mdi:unfold-more-horizontal" class="w-5 h-5 text-muted-foreground" />
-            <span class="daak-tb-label">{$_('viewer.expandAll')}</span>
+            <Icon icon="mdi:dots-horizontal" class="w-5 h-5 text-muted-foreground" />
+            <span class="daak-tb-label">{$_('viewer.moreLabel')}</span>
           </button>
-          <button
-            class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
-            title={$_('viewer.collapseAll')}
-            onclick={collapseAll}
-          >
-            <Icon icon="mdi:unfold-less-horizontal" class="w-5 h-5 text-muted-foreground" />
-            <span class="daak-tb-label">{$_('viewer.collapseAll')}</span>
-          </button>
-        {/if}
-        <button
-          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
-          title={inFocusMode && focusModeKind === 'thread' ? $_('viewer.exitFocus') : $_('viewer.focusThread')}
-          onclick={onToggleThreadFocus}
-        >
-          <Icon icon={inFocusMode && focusModeKind === 'thread' ? 'mdi:fullscreen-exit' : 'mdi:fullscreen'} class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{inFocusMode && focusModeKind === 'thread' ? $_('viewer.exitFocus') : $_('viewer.focusThread')}</span>
-        </button>
-        <button
-          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
-          title={$_('viewer.print')}
-          onclick={handlePrint}
-        >
-          <Icon icon="mdi:printer-outline" class="w-5 h-5 text-muted-foreground" />
-          <span class="daak-tb-label">{$_('viewer.print')}</span>
-        </button>
+          {#if moreMenuOpen}
+            <!-- Transparent backdrop: click anywhere else closes the menu -->
+            <button
+              class="fixed inset-0 z-40 cursor-default"
+              aria-label={$_('viewer.moreActions')}
+              onclick={() => { moreMenuOpen = false }}
+            ></button>
+            <div class="absolute right-0 top-full mt-1 z-50 w-48 rounded-md border border-border bg-popover p-1 shadow-lg" role="menu">
+              {#if conversation.messages && conversation.messages.length > 1}
+                <button
+                  class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted transition-colors"
+                  role="menuitem"
+                  onclick={() => { moreMenuOpen = false; expandAll() }}
+                >
+                  <Icon icon="mdi:unfold-more-horizontal" class="w-5 h-5 text-muted-foreground" />
+                  {$_('viewer.expandAll')}
+                </button>
+                <button
+                  class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted transition-colors"
+                  role="menuitem"
+                  onclick={() => { moreMenuOpen = false; collapseAll() }}
+                >
+                  <Icon icon="mdi:unfold-less-horizontal" class="w-5 h-5 text-muted-foreground" />
+                  {$_('viewer.collapseAll')}
+                </button>
+              {/if}
+              <button
+                class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted transition-colors"
+                role="menuitem"
+                onclick={() => { moreMenuOpen = false; onToggleThreadFocus?.() }}
+              >
+                <Icon icon={inFocusMode && focusModeKind === 'thread' ? 'mdi:fullscreen-exit' : 'mdi:fullscreen'} class="w-5 h-5 text-muted-foreground" />
+                {inFocusMode && focusModeKind === 'thread' ? $_('viewer.exitFocus') : $_('viewer.focusThread')}
+              </button>
+              <button
+                class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted transition-colors"
+                role="menuitem"
+                onclick={() => { moreMenuOpen = false; handlePrint() }}
+              >
+                <Icon icon="mdi:printer-outline" class="w-5 h-5 text-muted-foreground" />
+                {$_('viewer.print')}
+              </button>
+            </div>
+          {/if}
+        </div>
       </div>
     </div>
 
