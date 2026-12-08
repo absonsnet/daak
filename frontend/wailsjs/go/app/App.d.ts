@@ -152,6 +152,8 @@ export function CheckRecipientCerts(arg1:Array<string>):Promise<Record<string, b
 
 export function CheckRecipientPGPKeys(arg1:Array<string>):Promise<Record<string, boolean>>;
 
+export function CheckForUpdate():Promise<app.UpdateInfo>;
+
 export function ClearOAuthCreds(arg1:string):Promise<void>;
 
 export function CloseWindow():Promise<void>;
@@ -239,6 +241,8 @@ export function DownloadBergamotLanguage(arg1:string):Promise<void>;
 export function DownloadBergamotModel(arg1:string,arg2:string):Promise<void>;
 
 export function DownloadEncryptedAttachment(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function DownloadUpdate(arg1:string):Promise<string>;
 
 export function EmptySpam(arg1:string,arg2:string):Promise<void>;
 
@@ -680,6 +684,8 @@ export function NotifyStartupComplete():Promise<void>;
 export function OpenAttachment(arg1:string):Promise<void>;
 
 export function OpenComposerWindow(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;
+
+export function OpenDownloadedFile(arg1:string):Promise<void>;
 
 export function OpenEncryptedAttachment(arg1:string,arg2:string):Promise<void>;
 
