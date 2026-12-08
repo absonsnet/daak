@@ -1620,51 +1620,56 @@
   {:else if conversation}
     <div class="conversation-viewer-content flex flex-col h-full">
     <!-- Header with Actions -->
-    <div class="flex items-center justify-between px-4 py-3 border-b border-border">
-      <div class="flex items-center gap-2">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-border daak-tb-strip daak-tb-viewerbar">
+      <div class="flex items-center gap-2 daak-tb-row">
         {#if showBackButton}
           <button
-            class="p-2 rounded-md hover:bg-muted transition-colors mr-1"
+            class="p-2 rounded-md hover:bg-muted transition-colors mr-1 daak-tb-btn"
             title={$_('responsive.back')}
             aria-label={$_('aria.backToList')}
             onclick={onBack}
           >
             <Icon icon="mdi:arrow-left" class="w-5 h-5 text-muted-foreground" />
+            <span class="daak-tb-label">{$_('responsive.back')}</span>
           </button>
           <div class="w-px h-5 bg-border mx-1"></div>
         {/if}
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_('viewer.reply')}
           onclick={handleReply}
         >
           <Icon icon="mdi:reply" class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_('viewer.reply')}</span>
         </button>
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_('viewer.replyAll')}
           onclick={handleReplyAll}
         >
           <Icon icon="mdi:reply-all" class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_('viewer.replyAll')}</span>
         </button>
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_('viewer.forward')}
           onclick={handleForward}
         >
           <Icon icon="mdi:share" class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_('viewer.forward')}</span>
         </button>
 
         <!-- React (quick emoji popover, reacts to the focused/last message) -->
         <div class="relative">
           <button
-            class="p-2 rounded-md hover:bg-muted transition-colors"
+            class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
             class:bg-muted={reactionPickerOpen}
             title={$_('viewer.react')}
             aria-label={$_('viewer.react')}
             onclick={() => { reactionPickerOpen ? closeReactionPicker() : openReactionPicker() }}
           >
             <Icon icon="mdi:emoticon-outline" class="w-5 h-5 text-muted-foreground" />
+            <span class="daak-tb-label">{$_('viewer.react')}</span>
           </button>
           {#if reactionPickerOpen}
             <!-- Transparent backdrop: click anywhere else closes the picker -->
@@ -1689,75 +1694,85 @@
         <div class="w-px h-5 bg-border mx-1"></div>
 
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
+          data-tb-action="archive"
           title={$_('viewer.archive')}
           onclick={handleArchive}
         >
           <Icon icon="mdi:archive-outline" class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_('viewer.archive')}</span>
         </button>
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_(isTrashFolder ? 'viewer.deletePermanently' : 'viewer.delete')}
           onclick={handleDelete}
         >
           <Icon icon={isTrashFolder ? 'mdi:delete-forever' : 'mdi:delete-outline'} class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_(isTrashFolder ? 'viewer.deletePermanently' : 'viewer.delete')}</span>
         </button>
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_(isSpamFolder ? 'viewer.markAsNotSpam' : 'viewer.markAsSpam')}
           onclick={handleSpam}
         >
           <Icon icon={isSpamFolder ? 'mdi:email-check-outline' : 'mdi:alert-octagon-outline'} class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_(isSpamFolder ? 'viewer.markAsNotSpam' : 'viewer.markAsSpam')}</span>
         </button>
 
         <div class="w-px h-5 bg-border mx-1"></div>
 
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_(allStarred ? 'viewer.removeStar' : 'viewer.star')}
           onclick={handleStar}
         >
           <Icon icon={allStarred ? 'mdi:star' : 'mdi:star-outline'} class="w-5 h-5 {allStarred ? 'text-yellow-500' : 'text-muted-foreground'}" />
+          <span class="daak-tb-label">{$_(allStarred ? 'viewer.removeStar' : 'viewer.star')}</span>
         </button>
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_(allRead ? 'viewer.markAsUnread' : 'viewer.markAsRead')}
           onclick={handleMarkRead}
         >
           <Icon icon={allRead ? 'mdi:email-open-outline' : 'mdi:email-outline'} class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_(allRead ? 'viewer.markAsUnread' : 'viewer.markAsRead')}</span>
         </button>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 daak-tb-row">
         {#if conversation.messages && conversation.messages.length > 1}
           <button
-            class="p-2 rounded-md hover:bg-muted transition-colors"
+            class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
             title={$_('viewer.expandAll')}
             onclick={expandAll}
           >
             <Icon icon="mdi:unfold-more-horizontal" class="w-5 h-5 text-muted-foreground" />
+            <span class="daak-tb-label">{$_('viewer.expandAll')}</span>
           </button>
           <button
-            class="p-2 rounded-md hover:bg-muted transition-colors"
+            class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
             title={$_('viewer.collapseAll')}
             onclick={collapseAll}
           >
             <Icon icon="mdi:unfold-less-horizontal" class="w-5 h-5 text-muted-foreground" />
+            <span class="daak-tb-label">{$_('viewer.collapseAll')}</span>
           </button>
         {/if}
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={inFocusMode && focusModeKind === 'thread' ? $_('viewer.exitFocus') : $_('viewer.focusThread')}
           onclick={onToggleThreadFocus}
         >
           <Icon icon={inFocusMode && focusModeKind === 'thread' ? 'mdi:fullscreen-exit' : 'mdi:fullscreen'} class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{inFocusMode && focusModeKind === 'thread' ? $_('viewer.exitFocus') : $_('viewer.focusThread')}</span>
         </button>
         <button
-          class="p-2 rounded-md hover:bg-muted transition-colors"
+          class="p-2 rounded-md hover:bg-muted transition-colors daak-tb-btn"
           title={$_('viewer.print')}
           onclick={handlePrint}
         >
           <Icon icon="mdi:printer-outline" class="w-5 h-5 text-muted-foreground" />
+          <span class="daak-tb-label">{$_('viewer.print')}</span>
         </button>
       </div>
     </div>

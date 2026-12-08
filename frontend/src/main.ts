@@ -1,4 +1,5 @@
 import './app.css'
+import './button-styles.css'
 import { initI18n } from './lib/i18n'
 import App from './App.svelte'
 import { initCustomCSS } from './lib/customCss'

@@ -938,7 +938,7 @@
   <div class="px-4 py-3 border-b border-border">
     <div class="flex items-center gap-2">
       <button
-        class="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium hover:bg-primary/90 transition-colors"
+        class="daak-compose-btn is-primary flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-primary text-primary-foreground rounded-md text-sm font-medium hover:bg-primary/90 transition-colors"
         onclick={onCompose}
       >
         <Icon icon="mdi:pencil" class="w-4 h-4" />
