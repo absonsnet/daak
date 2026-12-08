@@ -22,6 +22,7 @@ const (
 	KeyMessageListDensity              = "message_list_density"
 	KeyMessageListSortOrder            = "message_list_sort_order"
 	KeyThemeMode                       = "theme_mode"
+	KeyButtonStyle                     = "button_style"
 	KeyShowTitleBar                    = "show_title_bar"
 	KeyTermsAccepted                   = "terms_accepted"
 	KeyRunBackground                   = "run_background"
@@ -148,6 +149,18 @@ const (
 	ThemeModeVSCodeLight         = "vs-code-light"        // VS Code Light
 	ThemeModeVSCodeDark          = "vs-code-dark"         // VS Code Dark
 )
+
+// Button style constants (toolbar/action icon button appearance)
+const (
+	ButtonStyleDefault = "default"
+	ButtonStyleGeary   = "geary"
+	ButtonStyleKMail   = "kmail"
+	ButtonStyleClaws   = "claws"
+	ButtonStyleOutlook = "outlook"
+)
+
+// DefaultButtonStyle is the default button style
+const DefaultButtonStyle = ButtonStyleDefault
 
 // DefaultThemeMode is the default theme mode
 const DefaultThemeMode = ThemeModeSystem
@@ -734,6 +747,28 @@ func (s *Store) SetThemeMode(mode string) error {
 		return s.Set(KeyThemeMode, mode)
 	default:
 		return fmt.Errorf("invalid theme mode: %s (must be 'system', 'light', 'light-blue', 'light-orange', 'light-balanced', 'adwaita-light', 'breeze-light', 'dark', 'dark-gray', 'dark-balanced', 'adwaita-dark', 'breeze-dark', 'catppuccin-latte', 'catppuccin-frappe', 'catppuccin-macchiato', 'catppuccin-mocha', 'dracula', 'github-light', 'github-dark', 'github-soft-dark', 'tokyo-night', 'nord-light', 'nord-dark', 'pop-light', 'pop-dark', 'vs-code-light', 'vs-code-dark', 'yaru-light', or 'yaru-dark')", mode)
+	}
+}
+
+// GetButtonStyle returns the current button style setting
+func (s *Store) GetButtonStyle() (string, error) {
+	value, err := s.Get(KeyButtonStyle)
+	if err != nil {
+		return DefaultButtonStyle, err
+	}
+	if value == "" {
+		return DefaultButtonStyle, nil
+	}
+	return value, nil
+}
+
+// SetButtonStyle sets the button style
+func (s *Store) SetButtonStyle(style string) error {
+	switch style {
+	case ButtonStyleDefault, ButtonStyleGeary, ButtonStyleKMail, ButtonStyleClaws, ButtonStyleOutlook:
+		return s.Set(KeyButtonStyle, style)
+	default:
+		return fmt.Errorf("invalid button style: %s (must be 'default', 'geary', 'kmail', 'claws', or 'outlook')", style)
 	}
 }
 

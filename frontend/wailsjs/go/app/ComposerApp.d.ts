@@ -44,6 +44,8 @@ export function GetAccount(arg1:string):Promise<account.Account>;
 
 export function GetAllAccountIdentities():Promise<Array<app.AccountIdentityGroup>>;
 
+export function GetButtonStyle():Promise<string>;
+
 export function GetComposeMode():Promise<app.ComposeMode>;
 
 export function GetCustomCSS():Promise<string>;

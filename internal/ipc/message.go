@@ -52,6 +52,9 @@ const (
 	// TypeThemeChanged indicates the selected application theme changed
 	TypeThemeChanged = "theme_changed"
 
+	// TypeButtonStyleChanged indicates the selected button style changed
+	TypeButtonStyleChanged = "button_style_changed"
+
 	// TypeCustomCSSChanged indicates the user stylesheet changed
 	TypeCustomCSSChanged = "custom_css_changed"
 
@@ -129,6 +132,11 @@ type ViewerFolderCountsChangedPayload struct {
 // ThemeChangedPayload is the payload for TypeThemeChanged messages.
 type ThemeChangedPayload struct {
 	Theme string `json:"theme"`
+}
+
+// ButtonStyleChangedPayload is the payload for TypeButtonStyleChanged messages.
+type ButtonStyleChangedPayload struct {
+	Style string `json:"style"`
 }
 
 // CustomCSSChangedPayload is the payload for TypeCustomCSSChanged messages.

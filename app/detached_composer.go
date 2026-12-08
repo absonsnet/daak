@@ -417,6 +417,13 @@ func (c *ComposerApp) handleIPCMessage(msg ipc.Message) {
 			wailsRuntime.EventsEmit(c.ctx, "theme:changed", payload.Theme)
 		}
 
+	case ipc.TypeButtonStyleChanged:
+		var payload ipc.ButtonStyleChangedPayload
+		if err := msg.ParsePayload(&payload); err == nil {
+			// Emit event to frontend
+			wailsRuntime.EventsEmit(c.ctx, "button-style:changed", payload.Style)
+		}
+
 	case ipc.TypeCustomCSSChanged:
 		var payload ipc.CustomCSSChangedPayload
 		if err := msg.ParsePayload(&payload); err == nil {
@@ -686,6 +693,11 @@ func (c *ComposerApp) ConfirmClose() {
 // GetThemeMode returns the current theme mode setting.
 func (c *ComposerApp) GetThemeMode() (string, error) {
 	return c.settingsStore.GetThemeMode()
+}
+
+// GetButtonStyle returns the current button style setting.
+func (c *ComposerApp) GetButtonStyle() (string, error) {
+	return c.settingsStore.GetButtonStyle()
 }
 
 // GetCustomCSS returns the optional user stylesheet from Daak's configuration directory.

@@ -174,6 +174,26 @@ func (a *App) SetThemeMode(mode string) error {
 	return nil
 }
 
+// GetButtonStyle returns the current button style setting
+// Values: "default", "geary", "kmail", "claws", "outlook"
+func (a *App) GetButtonStyle() (string, error) {
+	return a.settingsStore.GetButtonStyle()
+}
+
+// SetButtonStyle sets the button style
+// Valid values: "default", "geary", "kmail", "claws", "outlook"
+func (a *App) SetButtonStyle(style string) error {
+	if err := a.settingsStore.SetButtonStyle(style); err != nil {
+		return err
+	}
+
+	// Broadcast button style change to all detached composer windows
+
+	a.BroadcastButtonStyleChange(style)
+
+	return nil
+}
+
 // GetShowTitleBar returns whether the title bar should be shown
 func (a *App) GetShowTitleBar() (bool, error) {
 	return a.settingsStore.GetShowTitleBar()
