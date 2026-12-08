@@ -299,6 +299,8 @@ export function GetBergamotPairStatus(arg1:string,arg2:string):Promise<Array<app
 
 export function GetBergamotSupportedPairs():Promise<Array<any>>;
 
+export function GetButtonStyle():Promise<string>;
+
 export function GetCachedTranslation(arg1:string,arg2:string,arg3:string):Promise<app.CachedTranslationResult>;
 
 export function GetCategoryCounts(arg1:string,arg2:boolean):Promise<message.CategoryCounts>;
@@ -794,6 +796,8 @@ export function SetAttentionEnabled(arg1:boolean):Promise<void>;
 export function SetAttentionTypeEnabled(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetAutostart(arg1:boolean):Promise<void>;
+
+export function SetButtonStyle(arg1:string):Promise<void>;
 
 export function SetCodeChipClickMode(arg1:string):Promise<void>;
 

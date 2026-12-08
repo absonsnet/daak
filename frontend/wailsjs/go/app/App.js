@@ -554,6 +554,10 @@ export function GetBergamotSupportedPairs() {
   return window['go']['app']['App']['GetBergamotSupportedPairs']();
 }
 
+export function GetButtonStyle() {
+  return window['go']['app']['App']['GetButtonStyle']();
+}
+
 export function GetCachedTranslation(arg1, arg2, arg3) {
   return window['go']['app']['App']['GetCachedTranslation'](arg1, arg2, arg3);
 }
@@ -1544,6 +1548,10 @@ export function SetAttentionTypeEnabled(arg1, arg2) {
 
 export function SetAutostart(arg1) {
   return window['go']['app']['App']['SetAutostart'](arg1);
+}
+
+export function SetButtonStyle(arg1) {
+  return window['go']['app']['App']['SetButtonStyle'](arg1);
 }
 
 export function SetCodeChipClickMode(arg1) {

@@ -13,6 +13,7 @@
     markAsReadDelaySeconds: number
     messageListDensity: string
     themeMode: string
+    buttonStyle: string
     nativeTitleBar: boolean
     showTitleBar: boolean
     windowControlsSide: string
@@ -24,6 +25,7 @@
     onDelayChange: (value: number) => void
     onDensityChange: (value: string) => void
     onThemeChange: (value: string) => void
+    onButtonStyleChange: (value: string) => void
     onTitleBarChange: (nativeTitleBar: boolean, showTitleBar: boolean) => void
     onWindowControlsSideChange: (value: string) => void
     onRunBackgroundChange: (value: boolean) => void
@@ -54,6 +56,7 @@
     markAsReadDelaySeconds = $bindable(),
     messageListDensity = $bindable(),
     themeMode = $bindable(),
+    buttonStyle = $bindable(),
     nativeTitleBar = $bindable(),
     showTitleBar = $bindable(),
     windowControlsSide = $bindable(),
@@ -65,6 +68,7 @@
     onDelayChange,
     onDensityChange,
     onThemeChange,
+    onButtonStyleChange,
     onTitleBarChange,
     onWindowControlsSideChange,
     onRunBackgroundChange,
@@ -147,6 +151,19 @@
     return themeModeOptions.find(opt => opt.value === value)?.label || value
   }
 
+  // Button style options
+  const buttonStyleOptions = $derived([
+    { value: 'default', label: $_('settingsGeneral.buttonStyleDefault') },
+    { value: 'geary', label: $_('settingsGeneral.buttonStyleGeary') },
+    { value: 'kmail', label: $_('settingsGeneral.buttonStyleKMail') },
+    { value: 'claws', label: $_('settingsGeneral.buttonStyleClaws') },
+    { value: 'outlook', label: $_('settingsGeneral.buttonStyleOutlook') },
+  ])
+
+  function getButtonStyleLabel(value: string): string {
+    return buttonStyleOptions.find(opt => opt.value === value)?.label || value
+  }
+
   // Language picker
   function getLanguageLabel(code: string): string {
     return supportedLocales.find(l => l.code === code)?.name || code || 'English'
@@ -160,6 +177,11 @@
   function handleThemeChange(value: string) {
     themeMode = value
     onThemeChange?.(value)
+  }
+
+  function handleButtonStyleChange(value: string) {
+    buttonStyle = value
+    onButtonStyleChange?.(value)
   }
 
   function handleTitleBarChange(value: string) {
@@ -343,6 +365,25 @@
       </Select.Root>
       <p class="text-xs text-muted-foreground">
         {$_('settingsGeneral.themeHelp')}
+      </p>
+    </div>
+
+    <div class="space-y-2">
+      <Label>{$_('settingsGeneral.buttonStyle')}</Label>
+      <Select.Root value={buttonStyle} onValueChange={handleButtonStyleChange}>
+        <Select.Trigger>
+          <Select.Value placeholder={$_('settingsGeneral.selectButtonStyle')}>
+            {getButtonStyleLabel(buttonStyle)}
+          </Select.Value>
+        </Select.Trigger>
+        <Select.Content>
+          {#each buttonStyleOptions as opt (opt.value)}
+            <Select.Item value={opt.value} label={opt.label} />
+          {/each}
+        </Select.Content>
+      </Select.Root>
+      <p class="text-xs text-muted-foreground">
+        {$_('settingsGeneral.buttonStyleHelp')}
       </p>
     </div>
 

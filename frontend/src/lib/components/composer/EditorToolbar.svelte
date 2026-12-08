@@ -243,7 +243,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   bind:this={toolbarRef}
-  class="flex items-center gap-0.5 px-2 py-2 border-b border-border relative"
+  class="flex items-center gap-0.5 px-2 py-2 border-b border-border relative daak-tb-row daak-tb-composer daak-tb-strip"
   role="toolbar"
   aria-label={$_('aria.textFormatting')}
   tabindex="-1"
@@ -257,7 +257,7 @@
   <div class="relative">
     <button
       onclick={toggleBold}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.bold}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -265,6 +265,7 @@
       title={$_('editor.bold')}
     >
       <Icon icon="mdi:format-bold" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.boldLabel')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">1</span>
@@ -273,7 +274,7 @@
   <div class="relative">
     <button
       onclick={toggleItalic}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.italic}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -281,6 +282,7 @@
       title={$_('editor.italic')}
     >
       <Icon icon="mdi:format-italic" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.italicLabel')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">2</span>
@@ -289,7 +291,7 @@
   <div class="relative">
     <button
       onclick={toggleUnderline}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.underline}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -297,6 +299,7 @@
       title={$_('editor.underline')}
     >
       <Icon icon="mdi:format-underline" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.underlineLabel')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">3</span>
@@ -305,7 +308,7 @@
   <div class="relative">
     <button
       onclick={toggleStrike}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.strike}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -313,6 +316,7 @@
       title={$_('editor.strikethrough')}
     >
       <Icon icon="mdi:format-strikethrough" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.strikethrough')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">4</span>
@@ -325,7 +329,7 @@
   <div class="relative color-picker-container" role="presentation" onclick={(e) => e.stopPropagation()}>
     <button
       onclick={toggleColorPicker}
-      class="p-1 rounded hover:bg-muted transition-colors flex items-center gap-0.5"
+      class="p-1 rounded hover:bg-muted transition-colors flex items-center gap-0.5 daak-tb-btn"
       class:bg-muted={showColorPicker}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -337,6 +341,7 @@
         class="w-4 h-1 rounded-sm"
         style="background-color: {currentColor || '#000000'}"
       ></div>
+      <span class="daak-tb-label">{$_('editor.textColorLabel')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">5</span>
@@ -411,7 +416,7 @@
   <div class="relative">
     <button
       onclick={() => setAlign('left')}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={currentAlign === 'left'}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -419,6 +424,7 @@
       title={$_('editor.alignLeft')}
     >
       <Icon icon="mdi:format-align-left" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.alignLeft')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">7</span>
@@ -427,7 +433,7 @@
   <div class="relative">
     <button
       onclick={() => setAlign('center')}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={currentAlign === 'center'}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -435,6 +441,7 @@
       title={$_('editor.alignCenter')}
     >
       <Icon icon="mdi:format-align-center" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.alignCenterLabel')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">8</span>
@@ -443,7 +450,7 @@
   <div class="relative">
     <button
       onclick={() => setAlign('right')}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={currentAlign === 'right'}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -451,6 +458,7 @@
       title={$_('editor.alignRight')}
     >
       <Icon icon="mdi:format-align-right" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.alignRight')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">9</span>
@@ -462,7 +470,7 @@
   <div class="relative">
     <button
       onclick={toggleBulletList}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.bulletList}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -470,6 +478,7 @@
       title={$_('editor.bulletList')}
     >
       <Icon icon="mdi:format-list-bulleted" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.bulletListLabel')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">a</span>
@@ -478,7 +487,7 @@
   <div class="relative">
     <button
       onclick={toggleOrderedList}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.orderedList}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -486,6 +495,7 @@
       title={$_('editor.numberedList')}
     >
       <Icon icon="mdi:format-list-numbered" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.numberedList')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">b</span>
@@ -495,7 +505,7 @@
   <div class="relative">
     <button
       onclick={toggleBlockquote}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.blockquote}
       class:opacity-50={isPlainTextMode}
       disabled={isPlainTextMode}
@@ -503,6 +513,7 @@
       title={$_('editor.quote')}
     >
       <Icon icon="mdi:format-quote-close" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.quote')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">c</span>
@@ -511,7 +522,7 @@
   <div class="relative">
     <button
       onclick={insertLink}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       class:bg-muted={activeStates.link}
       title={$_('editor.insertLink')}
       disabled={isPlainTextMode}
@@ -519,6 +530,7 @@
       tabindex="-1"
     >
       <Icon icon="mdi:link" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.insertLink')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">d</span>
@@ -527,13 +539,14 @@
   <div class="relative">
     <button
       onclick={onInsertImage}
-      class="p-1 rounded hover:bg-muted transition-colors"
+      class="p-1 rounded hover:bg-muted transition-colors daak-tb-btn"
       title={$_('editor.insertImage')}
       disabled={isPlainTextMode}
       class:opacity-50={isPlainTextMode}
       tabindex="-1"
     >
       <Icon icon="mdi:image" class="w-4 h-4" />
+      <span class="daak-tb-label">{$_('editor.insertImage')}</span>
     </button>
     {#if hintMode && !isPlainTextMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">e</span>
@@ -558,7 +571,7 @@
       title={isPlainTextMode ? $_('editor.switchToRichText') : $_('editor.switchToPlainText')}
     >
       <Icon icon={isPlainTextMode ? 'mdi:format-text' : 'mdi:text'} class="w-4 h-4" />
-      <span class="hidden sm:inline">{isPlainTextMode ? $_('editor.richText') : $_('editor.plainText')}</span>
+      <span class="hidden sm:inline whitespace-nowrap">{isPlainTextMode ? $_('editor.richText') : $_('editor.plainText')}</span>
     </button>
     {#if hintMode}
       <span class="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded z-20">f</span>
