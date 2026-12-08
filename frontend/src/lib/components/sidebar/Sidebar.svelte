@@ -189,6 +189,7 @@
   let showAccountDialog = $state(false)
   let showDeleteDialog = $state(false)
   let showSettingsDialog = $state(false)
+  let settingsInitialTab = $state('general')
   let editingAccount = $state<account.Account | null>(null)
   let deletingAccount = $state<account.Account | null>(null)
 
@@ -230,6 +231,12 @@
     const unsubscribeTraySettings = EventsOn('tray:settings', () => {
       showSettingsDialog = true
     })
+    // In-app request to open Settings on a given tab (e.g. the update
+    // notice asks for the About tab).
+    const unsubscribeSettingsOpen = EventsOn('settings:open', (data: { tab?: string }) => {
+      settingsInitialTab = data?.tab ?? 'general'
+      showSettingsDialog = true
+    })
 
     return () => {
       unsubscribe()
@@ -237,6 +244,7 @@
       unsubscribeSendQueue()
       unsubscribeAttention()
       unsubscribeTraySettings()
+      unsubscribeSettingsOpen()
     }
   })
 
@@ -1168,6 +1176,7 @@
 <!-- Settings Dialog -->
 <SettingsDialog
   bind:open={showSettingsDialog}
+  initialTab={settingsInitialTab}
   onClose={() => {
     showSettingsDialog = false
     setFocusedPane('messageList')
