@@ -60,17 +60,14 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.5!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.6!</p>
 
-        <p>v0.8.5 brings the best of the upstream improvements — unsubscribe, Message-IDs, menus, layouts, Spanish, and custom styling:</p>
+        <p>v0.8.6 brings button styles and an update check:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>✉️ Unsubscribe now asks for confirmation first, works on older mail too, and offers the email fallback if one-click fails</li>
-          <li>🪪 Outgoing mail now carries the sender's domain in its Message-ID</li>
-          <li>🗑️ Empty Trash is now in the Trash folder's right-click menu, matching Empty Spam</li>
-          <li>📐 Tall windows now pick the right layout instead of squeezing all three columns in</li>
-          <li>🌍 Daak is now available in Spanish (Español)</li>
-          <li>🎨 A custom.css file in Daak's configuration folder is applied live — see docs/CUSTOM_CSS.md</li>
+          <li>🎨 Button and icon styles: Default, Geary, KMail, Claws Mail and Outlook — pick yours in Settings → General</li>
+          <li>🔄 Check for updates in Settings → About — Daak finds the latest release and offers your build to download, and can check quietly on startup</li>
+          <li>🌍 The nine Spanish unsubscribe-confirm strings are now translated</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>

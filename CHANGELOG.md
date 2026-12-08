@@ -1,5 +1,12 @@
 # CHANGELOG
 
+**v0.8.6 - 08-12-2026**
+---
+
+- Button and icon styles: choose Default, Geary, KMail, Claws Mail or Outlook in Settings → General — each style follows the real client, with text labels where the real client shows them, and the labels fit the normal window size; the viewer bar's extra actions now sit behind a More menu instead of running off the edge
+- Check for updates: Settings → About now checks the latest release and offers the matching build for your system to download, and Daak can check quietly on startup and tell you when an update is ready
+- The nine Spanish unsubscribe-confirm strings are now translated, so the confirmation dialog no longer falls back to English
+
 **v0.8.5 - 05-12-2026**
 ---
 

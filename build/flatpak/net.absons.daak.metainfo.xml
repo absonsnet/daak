@@ -399,6 +399,13 @@
   </provides>
 
   <releases>
+    <release version="0.8.6" date="2026-12-08">
+      <description>
+        <ul>
+          <li>Button and icon styles: Default, Geary, KMail, Claws Mail and Outlook, with text labels where the real clients show them; check for updates in Settings → About, with a quiet check on startup; the Spanish unsubscribe-confirm strings are now translated</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.5" date="2026-12-05">
       <description>
         <ul>
