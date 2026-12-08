@@ -322,6 +322,12 @@ func (v *ViewerApp) handleIPCMessage(msg ipc.Message) {
 			wailsRuntime.EventsEmit(v.ctx, "theme:changed", payload.Theme)
 		}
 
+	case ipc.TypeButtonStyleChanged:
+		var payload ipc.ButtonStyleChangedPayload
+		if err := msg.ParsePayload(&payload); err == nil {
+			wailsRuntime.EventsEmit(v.ctx, "button-style:changed", payload.Style)
+		}
+
 	case ipc.TypeShutdown:
 		var payload ipc.ShutdownPayload
 		_ = msg.ParsePayload(&payload)
@@ -434,6 +440,11 @@ func (v *ViewerApp) GetViewMode() *ViewMode {
 // GetThemeMode returns the current theme mode setting.
 func (v *ViewerApp) GetThemeMode() (string, error) {
 	return v.settingsStore.GetThemeMode()
+}
+
+// GetButtonStyle returns the current button style setting.
+func (v *ViewerApp) GetButtonStyle() (string, error) {
+	return v.settingsStore.GetButtonStyle()
 }
 
 // GetSystemTheme returns the current system theme preference.

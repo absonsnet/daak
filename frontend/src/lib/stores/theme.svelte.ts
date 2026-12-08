@@ -5,9 +5,9 @@
 // different Go struct (App vs ComposerApp), and importing the wrong binding at the
 // module level silently fails at runtime.
 
-import { getThemeMode, type ThemeMode } from './settings.svelte'
+import { getThemeMode, type ThemeMode, type ButtonStyle } from './settings.svelte'
 
-export type { ThemeMode }
+export type { ThemeMode, ButtonStyle }
 
 // Internal state for portal-based system theme (XDG Settings Portal on Linux)
 let portalThemeAvailable = false
@@ -54,6 +54,12 @@ export function applyThemeFromMode(mode: ThemeMode) {
 
   const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
   applyTheme(mediaQuery.matches ? 'dark' : 'light')
+}
+
+/** Apply a button style to the document element. The stylesheet in
+ *  Phase 2 scopes its button rules under [data-button-style="..."]. */
+export function applyButtonStyle(mode: ButtonStyle) {
+  document.documentElement.setAttribute('data-button-style', mode)
 }
 
 /**

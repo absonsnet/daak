@@ -62,6 +62,10 @@ export function GetAllAccountIdentities() {
   return window['go']['app']['ComposerApp']['GetAllAccountIdentities']();
 }
 
+export function GetButtonStyle() {
+  return window['go']['app']['ComposerApp']['GetButtonStyle']();
+}
+
 export function GetComposeMode() {
   return window['go']['app']['ComposerApp']['GetComposeMode']();
 }

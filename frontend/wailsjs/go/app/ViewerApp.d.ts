@@ -54,6 +54,8 @@ export function GetBergamotPairStatus(arg1:string,arg2:string):Promise<Array<app
 
 export function GetBergamotSupportedPairs():Promise<Array<any>>;
 
+export function GetButtonStyle():Promise<string>;
+
 export function GetCachedTranslation(arg1:string,arg2:string,arg3:string):Promise<app.CachedTranslationResult>;
 
 export function GetCodeChipClickMode():Promise<string>;

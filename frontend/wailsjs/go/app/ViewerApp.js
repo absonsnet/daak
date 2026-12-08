@@ -98,6 +98,10 @@ export function GetBergamotSupportedPairs() {
   return window['go']['app']['ViewerApp']['GetBergamotSupportedPairs']();
 }
 
+export function GetButtonStyle() {
+  return window['go']['app']['ViewerApp']['GetButtonStyle']();
+}
+
 export function GetCachedTranslation(arg1, arg2, arg3) {
   return window['go']['app']['ViewerApp']['GetCachedTranslation'](arg1, arg2, arg3);
 }

@@ -425,6 +425,22 @@ func (a *App) BroadcastThemeChange(theme string) {
 	_ = a.ipcServer.Broadcast(msg)
 }
 
+// BroadcastButtonStyleChange notifies all composer windows that the button style has changed.
+func (a *App) BroadcastButtonStyleChange(style string) {
+	if a.ipcServer == nil {
+		return
+	}
+
+	msg, err := ipc.NewMessage(ipc.TypeButtonStyleChanged, ipc.ButtonStyleChangedPayload{
+		Style: style,
+	})
+	if err != nil {
+		return
+	}
+
+	_ = a.ipcServer.Broadcast(msg)
+}
+
 // broadcastCustomCSSChange notifies all composer windows that the user stylesheet changed.
 func (a *App) broadcastCustomCSSChange(css string) error {
 	if a.ipcServer == nil {

@@ -5,12 +5,12 @@
   import * as Tabs from '$lib/components/ui/tabs'
   import { Button } from '$lib/components/ui/button'
   // @ts-ignore - wailsjs path
-  import { GetReadReceiptResponsePolicy, SetReadReceiptResponsePolicy, GetMarkAsReadDelay, SetMarkAsReadDelay, GetMessageListDensity, SetMessageListDensity, GetThemeMode, SetThemeMode, GetShowTitleBar, SetShowTitleBar, GetShowUnreadBadge, SetShowUnreadBadge, GetRunBackground, SetRunBackground, GetStartHidden, SetStartHidden, GetAutostart, SetAutostart, GetLanguage, SetLanguage, GetComposerMode, SetComposerMode, GetMailtoMode, SetMailtoMode, GetComposerFormat, SetComposerFormat, GetUndoSendDelay, SetUndoSendDelay, GetNativeTitleBar, SetNativeTitleBar, GetAlwaysLoadImages, SetAlwaysLoadImages, GetDarkMailContent, SetDarkMailContent, GetDarkComposerBody, SetDarkComposerBody, GetAccentBarUnread, SetAccentBarUnread, GetAccentUnreadStyle, SetAccentUnreadStyle, GetShowMessageListCircles, SetShowMessageListCircles, GetShowMessageListProfilePics, SetShowMessageListProfilePics, GetAlwaysShowMessageCheckbox, SetAlwaysShowMessageCheckbox, GetShowViewerCircles, SetShowViewerCircles, GetShowMessagePreviewPane, SetShowMessagePreviewPane, GetMessageOpenMode, SetMessageOpenMode, GetSpellcheckEnabled, SetSpellcheckEnabled, GetSpellcheckLanguages, SetSpellcheckLanguages, GetWindowControlsSide, SetWindowControlsSide, GetCodeChipClickMode, SetCodeChipClickMode, GetAttentionEnabled, SetAttentionEnabled, GetAttentionTypeEnabled, SetAttentionTypeEnabled, GetOtpClipboardClearSeconds, SetOtpClipboardClearSeconds, GetInboxTabDefault, SetInboxTabDefault, GetTranslationSettings, SetTranslationEnabled, SetTranslationMode, SetTranslationTargetLanguage, SetTranslationOnlineProvider, SetTranslationOnlineConsent, SetDeepLAPIKey, GetNotificationPermissionStatus, OpenNotificationSettings, QuitApp } from '../../../../wailsjs/go/app/App.js'
+  import { GetReadReceiptResponsePolicy, SetReadReceiptResponsePolicy, GetMarkAsReadDelay, SetMarkAsReadDelay, GetMessageListDensity, SetMessageListDensity, GetThemeMode, SetThemeMode, GetButtonStyle, SetButtonStyle, GetShowTitleBar, SetShowTitleBar, GetShowUnreadBadge, SetShowUnreadBadge, GetRunBackground, SetRunBackground, GetStartHidden, SetStartHidden, GetAutostart, SetAutostart, GetLanguage, SetLanguage, GetComposerMode, SetComposerMode, GetMailtoMode, SetMailtoMode, GetComposerFormat, SetComposerFormat, GetUndoSendDelay, SetUndoSendDelay, GetNativeTitleBar, SetNativeTitleBar, GetAlwaysLoadImages, SetAlwaysLoadImages, GetDarkMailContent, SetDarkMailContent, GetDarkComposerBody, SetDarkComposerBody, GetAccentBarUnread, SetAccentBarUnread, GetAccentUnreadStyle, SetAccentUnreadStyle, GetShowMessageListCircles, SetShowMessageListCircles, GetShowMessageListProfilePics, SetShowMessageListProfilePics, GetAlwaysShowMessageCheckbox, SetAlwaysShowMessageCheckbox, GetShowViewerCircles, SetShowViewerCircles, GetShowMessagePreviewPane, SetShowMessagePreviewPane, GetMessageOpenMode, SetMessageOpenMode, GetSpellcheckEnabled, SetSpellcheckEnabled, GetSpellcheckLanguages, SetSpellcheckLanguages, GetWindowControlsSide, SetWindowControlsSide, GetCodeChipClickMode, SetCodeChipClickMode, GetAttentionEnabled, SetAttentionEnabled, GetAttentionTypeEnabled, SetAttentionTypeEnabled, GetOtpClipboardClearSeconds, SetOtpClipboardClearSeconds, GetInboxTabDefault, SetInboxTabDefault, GetTranslationSettings, SetTranslationEnabled, SetTranslationMode, SetTranslationTargetLanguage, SetTranslationOnlineProvider, SetTranslationOnlineConsent, SetDeepLAPIKey, GetNotificationPermissionStatus, OpenNotificationSettings, QuitApp } from '../../../../wailsjs/go/app/App.js'
   import { addToast } from '$lib/stores/toast'
-  import { setMessageListDensity as updateDensityStore, setThemeMode as updateThemeStore, setShowTitleBar as updateShowTitleBarStore, setShowUnreadBadge as updateShowUnreadBadgeStore, setRunBackground as updateRunBackgroundStore, setStartHidden as updateStartHiddenStore, setAutostart as updateAutostartStore, setLanguage as updateLanguageStore, setComposerMode as updateComposerModeStore, setMailtoMode as updateMailtoModeStore, setComposerFormat as updateComposerFormatStore, setNativeTitleBar as updateNativeTitleBarStore, setAlwaysLoadImages as updateAlwaysLoadImagesStore, setDarkMailContent as updateDarkMailContentStore, setDarkComposerBody as updateDarkComposerBodyStore, setAccentBarUnread as updateAccentBarUnreadStore, setAccentUnreadStyle as updateAccentUnreadStyleStore, setShowMessageListCircles as updateShowMessageListCirclesStore, setShowMessageListProfilePics as updateShowMessageListProfilePicsStore, setAlwaysShowMessageCheckbox as updateAlwaysShowMessageCheckboxStore, setShowViewerCircles as updateShowViewerCirclesStore, setShowMessagePreviewPane as updateShowMessagePreviewPaneStore, setMessageOpenMode as updateMessageOpenModeStore, setSpellcheckEnabled as updateSpellcheckEnabledStore, setSpellcheckLanguages as updateSpellcheckLanguagesStore, setWindowControlsSide as updateWindowControlsSideStore, setCodeChipClickMode as updateCodeChipClickModeStore, setAttentionEnabled as updateAttentionEnabledStore, setAttentionTypeEnabled as updateAttentionTypeEnabledStore, setOtpClipboardClearSeconds as updateOtpClipboardClearSecondsStore, type MessageListDensity, type ThemeMode, type ComposerMode, type ComposerFormat, type WindowControlsSide, type MessageOpenMode } from '$lib/stores/settings.svelte'
+  import { setMessageListDensity as updateDensityStore, setThemeMode as updateThemeStore, setButtonStyle as updateButtonStyleStore, setShowTitleBar as updateShowTitleBarStore, setShowUnreadBadge as updateShowUnreadBadgeStore, setRunBackground as updateRunBackgroundStore, setStartHidden as updateStartHiddenStore, setAutostart as updateAutostartStore, setLanguage as updateLanguageStore, setComposerMode as updateComposerModeStore, setMailtoMode as updateMailtoModeStore, setComposerFormat as updateComposerFormatStore, setNativeTitleBar as updateNativeTitleBarStore, setAlwaysLoadImages as updateAlwaysLoadImagesStore, setDarkMailContent as updateDarkMailContentStore, setDarkComposerBody as updateDarkComposerBodyStore, setAccentBarUnread as updateAccentBarUnreadStore, setAccentUnreadStyle as updateAccentUnreadStyleStore, setShowMessageListCircles as updateShowMessageListCirclesStore, setShowMessageListProfilePics as updateShowMessageListProfilePicsStore, setAlwaysShowMessageCheckbox as updateAlwaysShowMessageCheckboxStore, setShowViewerCircles as updateShowViewerCirclesStore, setShowMessagePreviewPane as updateShowMessagePreviewPaneStore, setMessageOpenMode as updateMessageOpenModeStore, setSpellcheckEnabled as updateSpellcheckEnabledStore, setSpellcheckLanguages as updateSpellcheckLanguagesStore, setWindowControlsSide as updateWindowControlsSideStore, setCodeChipClickMode as updateCodeChipClickModeStore, setAttentionEnabled as updateAttentionEnabledStore, setAttentionTypeEnabled as updateAttentionTypeEnabledStore, setOtpClipboardClearSeconds as updateOtpClipboardClearSecondsStore, type MessageListDensity, type ThemeMode, type ButtonStyle, type ComposerMode, type ComposerFormat, type WindowControlsSide, type MessageOpenMode } from '$lib/stores/settings.svelte'
   import { syncSpellcheckLanguagesIfActive, defaultSpellcheckLanguages } from '$lib/spellcheck/settings'
   import { getHideUnifiedSingleAccount, setHideUnifiedSingleAccount } from '$lib/stores/sidebarSettings.svelte'
-  import { applyThemeFromMode } from '$lib/stores/theme.svelte'
+  import { applyThemeFromMode, applyButtonStyle } from '$lib/stores/theme.svelte'
   import { dialogGuardOpen, dialogGuardClose } from '$lib/stores/dialogGuard'
   import { _ } from '$lib/i18n'
   import ConfirmDialog from '$lib/components/ui/confirm-dialog/ConfirmDialog.svelte'
@@ -44,6 +44,7 @@
   let markAsReadDelaySeconds = $state<number>(1) // Display in seconds, store in ms
   let messageListDensity = $state<string>('standard')
   let themeMode = $state<string>('system')
+  let buttonStyle = $state<string>('default')
   let showTitleBar = $state<boolean>(true)
   let runBackground = $state<boolean>(false)
   let startHidden = $state<boolean>(false)
@@ -94,6 +95,9 @@
   // Snapshot of the saved theme at dialog open time. Used to revert live preview
   // if the dialog closes without Save (Cancel / ESC / click-outside).
   let originalThemeMode = ''
+  // Snapshot of the saved button style at dialog open time. Used to revert live preview
+  // if the dialog closes without Save (Cancel / ESC / click-outside).
+  let originalButtonStyle = ''
   let hasSaved = $state(false)
   let showRestartDialog = $state(false)
   let loading = $state(true)
@@ -113,6 +117,15 @@
   $effect(() => {
     if (loading || !themeMode) return
     applyThemeFromMode(themeMode as ThemeMode)
+  })
+
+  // Live button style preview: apply the picker's current value to the
+  // document immediately so the user sees what each style looks like
+  // before saving. The revert path is in handleOpenChange when the
+  // dialog closes unsaved.
+  $effect(() => {
+    if (loading || !buttonStyle) return
+    applyButtonStyle(buttonStyle as ButtonStyle)
   })
 
   // Load settings on mount
@@ -156,6 +169,7 @@
       ['mark-as-read delay', GetMarkAsReadDelay(), (v) => { markAsReadDelaySeconds = (v as number) < 0 ? -1 : (v as number) / 1000 }],
       ['message list density', GetMessageListDensity(), (v) => { messageListDensity = v as string }],
       ['theme', GetThemeMode(), (v) => { themeMode = v as string; originalThemeMode = v as string }],
+      ['button style', GetButtonStyle(), (v) => { buttonStyle = (v as string) || 'default'; originalButtonStyle = (v as string) || 'default' }],
       ['title bar', GetShowTitleBar(), (v) => { showTitleBar = v as boolean }],
       ['run in background', GetRunBackground(), (v) => { runBackground = v as boolean }],
       ['start hidden', GetStartHidden(), (v) => { startHidden = v as boolean }],
@@ -246,6 +260,7 @@
         { label: $_('settingsGeneral.markAsReadAfter'), run: () => SetMarkAsReadDelay(delayMs) },
         { label: $_('settingsGeneral.messageListDensity'), run: () => SetMessageListDensity(messageListDensity) },
         { label: $_('settingsGeneral.theme'), run: () => SetThemeMode(themeMode) },
+        { label: $_('settingsGeneral.buttonStyle'), run: () => SetButtonStyle(buttonStyle) },
         { label: $_('settingsGeneral.titleBar'), run: () => SetShowTitleBar(showTitleBar) },
         { label: $_('settingsGeneral.runInBackground'), run: () => SetRunBackground(runBackground) },
         { label: $_('settingsGeneral.startHidden'), run: () => SetStartHidden(startHidden) },
@@ -302,6 +317,7 @@
       // Update the reactive stores so UI updates immediately
       updateDensityStore(messageListDensity as MessageListDensity)
       updateThemeStore(themeMode as ThemeMode)
+      updateButtonStyleStore(buttonStyle as ButtonStyle)
       updateShowTitleBarStore(showTitleBar)
       updateRunBackgroundStore(runBackground)
       updateStartHiddenStore(startHidden)
@@ -342,6 +358,7 @@
       })
       hasSaved = true
       originalThemeMode = themeMode
+      originalButtonStyle = buttonStyle
       // Show restart dialog if native title bar setting changed
       if (nativeTitleBar !== originalNativeTitleBar) {
         originalNativeTitleBar = nativeTitleBar
@@ -375,6 +392,9 @@
   function revertLivePreview() {
     if (!hasSaved && originalThemeMode && themeMode !== originalThemeMode) {
       applyThemeFromMode(originalThemeMode as ThemeMode)
+    }
+    if (!hasSaved && originalButtonStyle && buttonStyle !== originalButtonStyle) {
+      applyButtonStyle(originalButtonStyle as ButtonStyle)
     }
   }
 
@@ -477,6 +497,7 @@
               bind:markAsReadDelaySeconds
               bind:messageListDensity
               bind:themeMode
+              bind:buttonStyle
               bind:nativeTitleBar
               bind:showTitleBar
               bind:windowControlsSide
@@ -488,6 +509,7 @@
               onDelayChange={(v) => markAsReadDelaySeconds = v}
               onDensityChange={(v) => messageListDensity = v}
               onThemeChange={(v) => themeMode = v}
+              onButtonStyleChange={(v) => buttonStyle = v}
               onTitleBarChange={(ntb, stb) => { nativeTitleBar = ntb; showTitleBar = stb }}
               onWindowControlsSideChange={(v) => windowControlsSide = v}
               onRunBackgroundChange={(v) => { runBackground = v; if (!v) startHidden = false }}
