@@ -30,10 +30,10 @@
   import { accountStore } from '$lib/stores/accounts.svelte'
   import { addToast } from '$lib/stores/toast'
   import { startUndoSendCountdown, removeUndoSendCountdown, type UndoSendCountdown } from '$lib/stores/undoSend'
-  import { loadSettings, getThemeMode, getShowTitleBar, getNativeTitleBar, getComposerMode, getMailtoMode, getShowMessagePreviewPane, setShowMessagePreviewPane, getMessageOpenMode, type MessageOpenMode } from '$lib/stores/settings.svelte'
+  import { loadSettings, getThemeMode, getButtonStyle, getShowTitleBar, getNativeTitleBar, getComposerMode, getMailtoMode, getShowMessagePreviewPane, setShowMessagePreviewPane, getMessageOpenMode, type MessageOpenMode } from '$lib/stores/settings.svelte'
   import { loadWindowControlsLayout } from '$lib/stores/windowControls.svelte'
   import { loadImageAllowlist } from '$lib/stores/imageAllowlist.svelte'
-  import { initTheme, applyThemeFromMode, handleSystemThemeEvent, handleMediaQueryChange } from '$lib/stores/theme.svelte'
+  import { initTheme, applyThemeFromMode, applyButtonStyle, handleSystemThemeEvent, handleMediaQueryChange } from '$lib/stores/theme.svelte'
   import { loadUIState, saveUIState, paneConstraints, getActiveExtension, setActiveExtension } from '$lib/stores/uiState.svelte'
   import { setPendingDeepLink } from '$lib/stores/extensionDeepLink.svelte'
   import {
@@ -73,6 +73,14 @@
   $effect(() => {
     const mode = getThemeMode()
     applyThemeFromMode(mode)
+  })
+
+  // React to button style changes from settings store (mirrors the theme
+  // effect above; applyButtonStyle is the single writer of the
+  // data-button-style attribute on document.documentElement)
+  $effect(() => {
+    const style = getButtonStyle()
+    applyButtonStyle(style)
   })
 
   // Selected folder state

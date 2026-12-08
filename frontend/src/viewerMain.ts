@@ -1,4 +1,5 @@
 import './app.css'
+import './button-styles.css'
 import { initI18n } from './lib/i18n'
 import ViewerApp from './ViewerApp.svelte'
 import { mount } from 'svelte'

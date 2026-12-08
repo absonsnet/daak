@@ -1,0 +1,594 @@
+/* Button styles for Daak toolbar / action buttons.
+ *
+ * One setting, five looks: Default, Geary, KMail, Claws Mail, Outlook.
+ * The active style is carried on a `data-button-style` attribute on a
+ * wrapper element (the app root once wired in). Every toolbar / action
+ * button carries the `daak-tb-btn` hook class; buttons that have a text
+ * label carry a `daak-tb-label` span after the icon. The label is hidden
+ * unless the active style shows text with its buttons. Toolbar containers
+ * that take the pale KMail/Claws strip carry `daak-tb-strip`; the composer
+ * toolbar row additionally carries `daak-tb-composer` (its labels are off
+ * in Claws). Each toolbar container is also a query container
+ * (`daak-tb-listbar` / `daak-tb-viewerbar` / `daak-tb-composer`), so labels
+ * hide when that container is too narrow for them — see the pane-width
+ * fallback at the end of this file. The sidebar Compose button carries
+ * `daak-compose-btn` plus `is-primary` so Outlook can paint it solid blue.
+ *
+ * This file only overrides button chrome. It never changes which buttons
+ * exist, their order, or their icons. It loads after app.css so these
+ * rules win over the Tailwind utility classes on the same buttons.
+ *
+ * By ABSONS Technologies.
+ */
+
+/* --- Shared hook ------------------------------------------------------ */
+
+.daak-tb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  /* Keep the app's button transition; styles below only swap colours. */
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.daak-tb-btn .daak-tb-label {
+  display: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Toolbar rows: the style controls the gap between buttons. */
+.daak-tb-row {
+  display: flex;
+  align-items: center;
+}
+
+/* --- Default: the current look. Icon-only, flat, borderless. --------- */
+/* Intentionally no overrides: the Tailwind classes on the buttons
+   (p-1.5 / p-2, rounded-md, hover:bg-muted) already are this style.
+   Only the pressed/toggled state needs a rule, matching the app's
+   existing `bg-muted` active treatment. */
+[data-button-style='default'] .daak-tb-btn.is-active {
+  background-color: hsl(var(--muted));
+}
+
+[data-button-style='default'] .daak-tb-btn .daak-tb-label {
+  display: none;
+}
+
+/* --- Geary: GNOME header-bar style. Linked groups, light grey. -------- */
+/* Matches the real Geary header bar (reference screenshot): buttons are
+   joined into linked groups — one shared rounded border and light-grey
+   background per group, thin dividers between the segments, thin
+   dark-grey icons. The groups follow the dividers already in the toolbar
+   markup, so Back stands alone, Reply / Reply All / Forward / React form
+   one group, Archive / Delete / Mark as Spam another, and so on. Only
+   the Archive action carries a label, as in Geary; every other button is
+   icon-only. Colours sampled from the reference: bar #dbd7d3, group
+   background #edebe9, border #c8c3bf, icons #3d3b39. */
+[data-button-style='geary'] {
+  --geary-group-bg: #edebe9;
+  --geary-border: #c8c3bf;
+  --geary-icon: #3d3b39;
+}
+
+[data-button-style='geary'].dark {
+  --geary-group-bg: #3a3a3a;
+  --geary-border: #565656;
+  --geary-icon: #e2e2e2;
+}
+
+/* Buttons outside a toolbar row (e.g. the clear-selection cross) stay
+   flat and borderless, like the close cross in the reference. */
+[data-button-style='geary'] .daak-tb-btn {
+  padding: 8px;
+  gap: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--geary-icon);
+}
+
+[data-button-style='geary'] .daak-tb-btn:hover {
+  background-color: hsl(var(--muted));
+}
+
+[data-button-style='geary'] .daak-tb-btn:active,
+[data-button-style='geary'] .daak-tb-btn.is-active {
+  background-color: hsl(var(--accent));
+}
+
+[data-button-style='geary'] .daak-tb-btn svg {
+  color: var(--geary-icon);
+}
+
+/* Linked groups: no gap inside a row; the markup dividers mark the
+   group boundaries, so hide the divider itself and let the first button
+   of each group carry the gap and the outer rounded corner. Adjacent
+   buttons share one border, which reads as the thin divider between
+   segments. */
+[data-button-style='geary'] .daak-tb-row {
+  gap: 0;
+}
+
+[data-button-style='geary'] .daak-tb-row > div.w-px {
+  display: none;
+}
+
+[data-button-style='geary'] .daak-tb-row > .daak-tb-btn {
+  padding: 6px 9px;
+  gap: 0;
+  border: 1px solid var(--geary-border);
+  border-radius: 0;
+  margin-left: -1px;
+  background-color: var(--geary-group-bg);
+  color: var(--geary-icon);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.06);
+}
+
+[data-button-style='geary'] .daak-tb-row > .daak-tb-btn:first-child,
+[data-button-style='geary'] .daak-tb-row > div.w-px + .daak-tb-btn {
+  margin-left: 0;
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+[data-button-style='geary'] .daak-tb-row > div.w-px + .daak-tb-btn {
+  margin-left: 10px;
+}
+
+[data-button-style='geary'] .daak-tb-row > .daak-tb-btn:last-child,
+[data-button-style='geary'] .daak-tb-row > .daak-tb-btn:has(+ div.w-px) {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+[data-button-style='geary'] .daak-tb-row > .daak-tb-btn:hover {
+  background-color: #f6f5f3;
+}
+
+[data-button-style='geary'] .daak-tb-row > .daak-tb-btn:active,
+[data-button-style='geary'] .daak-tb-row > .daak-tb-btn.is-active {
+  background-color: #e3e0dd;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+[data-button-style='geary'].dark .daak-tb-row > .daak-tb-btn:hover {
+  background-color: #464646;
+}
+
+[data-button-style='geary'].dark .daak-tb-row > .daak-tb-btn:active,
+[data-button-style='geary'].dark .daak-tb-row > .daak-tb-btn.is-active {
+  background-color: #2e2e2e;
+}
+
+/* Only Archive carries a label in Geary, as in the reference.
+   Keyed off data-tb-action, not the translated title, so the label
+   survives locales where "Archive" is not the word. */
+[data-button-style='geary'] .daak-tb-btn .daak-tb-label {
+  display: none;
+}
+
+[data-button-style='geary'] .daak-tb-btn[data-tb-action='archive'] {
+  gap: 6px;
+  padding-left: 10px;
+  padding-right: 12px;
+}
+
+[data-button-style='geary'] .daak-tb-btn[data-tb-action='archive'] .daak-tb-label {
+  display: inline;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--geary-icon);
+}
+
+/* --- KMail: KDE Breeze style. Flat, icon + text beside. ---------------- */
+/* Matches the real KMail toolbar (reference screenshot): no button
+   borders or fills at all — buttons sit bare on the pale toolbar strip,
+   icon + label beside the icon, thin dark-grey line icons, thin vertical
+   dividers between groups (the dividers already in the markup stay
+   visible). The pale strip itself belongs to the toolbar container, not
+   to the buttons, so the rollout gives the toolbar containers the strip
+   background; the sample shows the buttons on the app background. */
+[data-button-style='kmail'] .daak-tb-btn {
+  padding: 4px 8px;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: hsl(var(--foreground));
+}
+
+[data-button-style='kmail'] .daak-tb-btn:hover {
+  background-color: hsl(var(--muted));
+  background-image: none;
+  border-color: transparent;
+}
+
+[data-button-style='kmail'] .daak-tb-btn:active,
+[data-button-style='kmail'] .daak-tb-btn.is-active {
+  background-color: hsl(var(--accent));
+  background-image: none;
+  box-shadow: none;
+}
+
+[data-button-style='kmail'] .daak-tb-btn .daak-tb-label {
+  display: inline;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+[data-button-style='kmail'] .daak-tb-btn svg {
+  width: 18px;
+  height: 18px;
+  color: hsl(var(--foreground));
+}
+
+[data-button-style='kmail'] .daak-tb-row {
+  gap: 2px;
+}
+
+/* --- Claws Mail: classic style. Icon above its label. ------------------ */
+/* Matches the real Claws Mail toolbar (reference screenshot): no button
+   borders or fills — the icon sits above its label, centred, on the pale
+   toolbar strip. The reference icons are small and colourful; Daak keeps
+   its monochrome icon set (same-icons rule), so the shape is Claws with
+   Daak's icons. The pale strip belongs to the toolbar container; see
+   the KMail note above. */
+[data-button-style='claws'] .daak-tb-btn {
+  flex-direction: column;
+  padding: 4px 8px 3px;
+  gap: 2px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  color: hsl(var(--foreground));
+}
+
+[data-button-style='claws'] .daak-tb-btn:hover {
+  background-color: hsl(var(--muted));
+  background-image: none;
+}
+
+[data-button-style='claws'] .daak-tb-btn:active,
+[data-button-style='claws'] .daak-tb-btn.is-active {
+  background-color: hsl(var(--accent));
+  background-image: none;
+  box-shadow: none;
+}
+
+[data-button-style='claws'] .daak-tb-btn .daak-tb-label {
+  display: inline;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+[data-button-style='claws'] .daak-tb-btn svg {
+  width: 20px;
+  height: 20px;
+  color: hsl(var(--foreground));
+}
+
+[data-button-style='claws'] .daak-tb-row {
+  gap: 2px;
+}
+
+/* --- Outlook: new Outlook ribbon style. Flat, icon + text beside. ----- */
+/* Matches the new Outlook for Windows (reference screenshot): a flat
+   ribbon, icon + label beside the icon for the main actions, icon-only
+   for the trailing actions, dark-grey icons and text. Blue appears in
+   exactly one place: the solid filled primary button ("New Mail" in
+   Outlook). Hover is a neutral light grey, not blue. The filled-blue
+   rule keys off .is-primary, the class the rollout puts on the app's
+   primary compose action; none of the four sampled rows has a primary
+   action, so the blue shows here on the pressed toggle state as a light
+   blue tint. */
+[data-button-style='outlook'] {
+  --outlook-accent: #0078d4;
+  --outlook-accent-strong: #0b57d0;
+  --outlook-accent-soft: #c7e0f4;
+}
+
+[data-button-style='outlook'].dark {
+  --outlook-accent: #4cc2ff;
+  --outlook-accent-strong: #8ed4ff;
+  --outlook-accent-soft: #0e3a5c;
+}
+
+[data-button-style='outlook'] .daak-tb-btn {
+  padding: 5px 10px;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background-color: transparent;
+  color: hsl(var(--foreground));
+}
+
+[data-button-style='outlook'] .daak-tb-btn:hover {
+  background-color: hsl(var(--muted));
+  color: hsl(var(--foreground));
+}
+
+[data-button-style='outlook'] .daak-tb-btn:active,
+[data-button-style='outlook'] .daak-tb-btn.is-active {
+  background-color: color-mix(in srgb, var(--outlook-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--outlook-accent) 35%, transparent);
+  color: var(--outlook-accent-strong);
+}
+
+/* The primary action: solid Outlook blue, white icon + text.
+   Also covers the sidebar Compose button (.daak-compose-btn), which is
+   not a toolbar button — it keeps its own look in the other styles, so
+   it carries is-primary without daak-tb-btn. */
+[data-button-style='outlook'] .daak-tb-btn.is-primary,
+[data-button-style='outlook'] .daak-compose-btn.is-primary {
+  background-color: var(--outlook-accent);
+  color: #ffffff;
+}
+
+[data-button-style='outlook'] .daak-tb-btn.is-primary:hover,
+[data-button-style='outlook'] .daak-compose-btn.is-primary:hover {
+  background-color: var(--outlook-accent-strong);
+}
+
+[data-button-style='outlook'] .daak-tb-btn.is-primary svg,
+[data-button-style='outlook'] .daak-compose-btn.is-primary svg {
+  color: #ffffff;
+}
+
+[data-button-style='outlook'] .daak-tb-btn .daak-tb-label {
+  display: inline;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+[data-button-style='outlook'] .daak-tb-btn svg {
+  width: 18px;
+  height: 18px;
+  color: hsl(var(--foreground));
+}
+
+[data-button-style='outlook'] .daak-tb-row {
+  gap: 2px;
+}
+
+/* --- Sidebar rail ------------------------------------------------------ */
+/* The rail is navigation, not an action toolbar, so it stays icon-only
+   in every style; only its chrome changes. The active item keeps the
+   app's left accent bar in all five styles. */
+.daak-rail-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+  color: hsl(var(--muted-foreground));
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.daak-rail-btn:hover {
+  color: hsl(var(--foreground));
+}
+
+.daak-rail-btn.is-active {
+  border-left-color: hsl(var(--primary));
+  color: hsl(var(--primary));
+  background-color: hsl(var(--accent) / 0.4);
+}
+
+[data-button-style='geary'] .daak-rail-btn {
+  border-radius: 8px;
+  border: 1px solid transparent;
+  border-left-width: 1px;
+  margin: 2px 4px;
+  width: 40px;
+  height: 40px;
+}
+
+[data-button-style='geary'] .daak-rail-btn:hover {
+  background-color: hsl(var(--muted));
+  border-color: hsl(var(--border));
+}
+
+[data-button-style='geary'] .daak-rail-btn.is-active {
+  /* No left bar in Geary: the active item is the tinted background plus
+     the accent-coloured icon, as in a GNOME sidebar. */
+  border-left-color: transparent;
+  background-color: hsl(var(--accent) / 0.4);
+}
+
+[data-button-style='kmail'] .daak-rail-btn {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  margin: 2px 4px;
+  width: 40px;
+  height: 40px;
+}
+
+[data-button-style='kmail'] .daak-rail-btn:hover {
+  background-color: hsl(var(--muted));
+}
+
+[data-button-style='claws'] .daak-rail-btn {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  margin: 2px 4px;
+  width: 40px;
+  height: 40px;
+}
+
+[data-button-style='claws'] .daak-rail-btn:hover {
+  background-color: hsl(var(--muted));
+}
+
+[data-button-style='outlook'] .daak-rail-btn:hover {
+  background-color: color-mix(in srgb, var(--outlook-accent) 12%, transparent);
+  color: var(--outlook-accent-strong);
+}
+
+[data-button-style='outlook'] .daak-rail-btn.is-active {
+  border-left-color: var(--outlook-accent);
+  color: var(--outlook-accent-strong);
+  background-color: color-mix(in srgb, var(--outlook-accent) 16%, transparent);
+}
+
+/* --- Pale toolbar strips (KMail and Claws only) ------------------------ */
+/* In the real clients the toolbar sits on a pale strip; the strip belongs
+   to the toolbar container (.daak-tb-strip), not the buttons. Light values
+   sampled from the reference screenshots (KMail Breeze toolbar #eff0f1,
+   Claws toolbar #e8e8e8); dark values are the matching dark-theme strip
+   tones — both references were light-only, so the dark values are an
+   interpretation to check in the dark-mode render. */
+[data-button-style='kmail'] .daak-tb-strip {
+  background-color: #eff0f1;
+}
+
+[data-button-style='kmail'].dark .daak-tb-strip {
+  background-color: #31363b;
+}
+
+[data-button-style='claws'] .daak-tb-strip {
+  background-color: #e8e8e8;
+}
+
+[data-button-style='claws'].dark .daak-tb-strip {
+  background-color: #2e2e2e;
+}
+
+/* --- Claws composer: labels off ---------------------------------------- */
+/* Approved: the composer toolbar shows no labels in Claws (its buttons
+   are formatting actions, not the labelled main toolbar). The label spans
+   stay rendered — KMail and Outlook need them in the composer. */
+[data-button-style='claws'] .daak-tb-composer .daak-tb-label {
+  display: none;
+}
+
+/* --- Narrow windows: icon-only fallback -------------------------------- */
+/* Below 760px the labelled rows would overflow, so every label hides and
+   the rows fall back to icons only. Placed last with !important so it
+   wins over the per-style label rules (including Geary's Archive rule). */
+@media (max-width: 759px) {
+  [data-button-style] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+/* --- Pane-width fallback: hide labels that do not fit ------------------- */
+/* The 760px window rule is not enough on its own: the toolbars live in
+   panes (message list 420px, viewer ~540px at a 1280px window), so a
+   labelled row can overflow even in a wide window. Each toolbar container
+   is a query container, and labels hide when that container is narrower
+   than the row needs with labels. Thresholds are the rows' intrinsic
+   widths with labels, measured in the sandbox's wide fallback font, so
+   they err on the safe side — labels appear as soon as there is room
+   (widen a pane or the window) and no button is ever lost. The Claws
+   composer needs no rule: its labels are off by design. */
+.daak-tb-listbar,
+.daak-tb-viewerbar,
+.daak-tb-composer {
+  container-type: inline-size;
+}
+
+.daak-tb-listbar {
+  container-name: listbar;
+}
+
+.daak-tb-viewerbar {
+  container-name: viewerbar;
+}
+
+.daak-tb-composer {
+  container-name: composerbar;
+}
+
+/* Message-list bar: intrinsic widths with labels — Geary 458, KMail 745,
+   Claws 555, Outlook 773. */
+@container listbar (max-width: 457px) {
+  [data-button-style='geary'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+@container listbar (max-width: 744px) {
+  [data-button-style='kmail'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+@container listbar (max-width: 554px) {
+  [data-button-style='claws'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+@container listbar (max-width: 772px) {
+  [data-button-style='outlook'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+/* Viewer bar: intrinsic widths with labels — Geary 665, KMail 1373,
+   Claws 930, Outlook 1429. */
+@container viewerbar (max-width: 664px) {
+  [data-button-style='geary'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+@container viewerbar (max-width: 1372px) {
+  [data-button-style='kmail'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+@container viewerbar (max-width: 929px) {
+  [data-button-style='claws'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+@container viewerbar (max-width: 1428px) {
+  [data-button-style='outlook'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+/* Composer bar: intrinsic widths with labels — KMail 1543, Outlook 1595.
+   (Geary shows no labels in the composer; Claws composer labels are off.) */
+@container composerbar (max-width: 1542px) {
+  [data-button-style='kmail'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}
+
+@container composerbar (max-width: 1594px) {
+  [data-button-style='outlook'] .daak-tb-btn .daak-tb-label {
+    display: none !important;
+  }
+}

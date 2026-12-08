@@ -11,10 +11,10 @@
   import { _ } from '$lib/i18n'
   import { createComposerWindowApi } from '$lib/composerApi'
   import { setDarkComposerBody } from '$lib/stores/settings.svelte'
-  import { initTheme, handleThemeChanged, type ThemeMode } from '$lib/stores/theme.svelte'
+  import { initTheme, applyButtonStyle, handleThemeChanged, type ThemeMode, type ButtonStyle } from '$lib/stores/theme.svelte'
   import { initCustomCSS } from '$lib/customCss'
   // @ts-ignore - wailsjs imports
-  import { GetComposeMode, PrepareReply, GetDraft, CloseWindow, ConfirmClose, GetThemeMode, GetSystemTheme, GetCustomCSS, GetDarkComposerBody, RefreshWindowConstraints, NotifyStartupComplete } from '../wailsjs/go/app/ComposerApp.js'
+  import { GetComposeMode, PrepareReply, GetDraft, CloseWindow, ConfirmClose, GetThemeMode, GetButtonStyle, GetSystemTheme, GetCustomCSS, GetDarkComposerBody, RefreshWindowConstraints, NotifyStartupComplete } from '../wailsjs/go/app/ComposerApp.js'
   // @ts-ignore - wailsjs imports
   import { smtp, app } from '../wailsjs/go/models'
   // @ts-ignore - wailsjs runtime
@@ -80,6 +80,15 @@
       await initTheme('system', GetSystemTheme)
     }
 
+    // Load saved button style from backend and apply
+    try {
+      const savedButtonStyle = await GetButtonStyle() as ButtonStyle
+      applyButtonStyle(savedButtonStyle)
+    } catch (err) {
+      console.error('Failed to load button style:', err)
+      applyButtonStyle('default')
+    }
+
     // Show window after theme is applied (prevents white flash on startup)
     WindowShow()
 
@@ -93,6 +102,11 @@
     // Listen for theme changes from main window via IPC
     EventsOn('theme:changed', (newTheme: string) => {
       handleThemeChanged(newTheme)
+    })
+
+    // Listen for button style changes from main window via IPC
+    EventsOn('button-style:changed', (newStyle: string) => {
+      applyButtonStyle(newStyle as ButtonStyle)
     })
 
     // Listen for shutdown request from main window
@@ -150,6 +164,7 @@
   onDestroy(() => {
     unsubscribeCustomCSS?.()
     EventsOff('theme:changed')
+    EventsOff('button-style:changed')
     EventsOff('app:shutdown')
     EventsOff('composer:close-requested')
   })
