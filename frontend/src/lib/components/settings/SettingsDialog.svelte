@@ -32,11 +32,14 @@
     open?: boolean
     /** Callback when dialog should close */
     onClose?: () => void
+    /** Tab to show when the dialog opens (e.g. 'about' from the update notice) */
+    initialTab?: string
   }
 
   let {
     open = $bindable(false),
     onClose,
+    initialTab = 'general',
   }: Props = $props()
 
   // Settings state
@@ -133,9 +136,11 @@
     await loadSettings()
   })
 
-  // Also load when dialog opens
+  // Also load when dialog opens, and jump to the requested tab
+  // (e.g. the update notice opens Settings on the About tab).
   $effect(() => {
     if (open) {
+      activeTab = initialTab ?? 'general'
       loadSettings()
     }
   })

@@ -146,13 +146,13 @@ export function CancelFolderSync(arg1:string,arg2:string):Promise<void>;
 
 export function CancelOAuthFlow():Promise<void>;
 
+export function CheckForUpdate():Promise<app.UpdateInfo>;
+
 export function CheckNotificationDeniedNotice():Promise<boolean>;
 
 export function CheckRecipientCerts(arg1:Array<string>):Promise<Record<string, boolean>>;
 
 export function CheckRecipientPGPKeys(arg1:Array<string>):Promise<Record<string, boolean>>;
-
-export function CheckForUpdate():Promise<app.UpdateInfo>;
 
 export function ClearOAuthCreds(arg1:string):Promise<void>;
 

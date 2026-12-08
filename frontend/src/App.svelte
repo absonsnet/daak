@@ -33,6 +33,7 @@
   import { loadSettings, getThemeMode, getButtonStyle, getShowTitleBar, getNativeTitleBar, getComposerMode, getMailtoMode, getShowMessagePreviewPane, setShowMessagePreviewPane, getMessageOpenMode, type MessageOpenMode } from '$lib/stores/settings.svelte'
   import { loadWindowControlsLayout } from '$lib/stores/windowControls.svelte'
   import { loadImageAllowlist } from '$lib/stores/imageAllowlist.svelte'
+  import { runStartupUpdateCheck } from '$lib/stores/updateCheck.svelte'
   import { initTheme, applyThemeFromMode, applyButtonStyle, handleSystemThemeEvent, handleMediaQueryChange } from '$lib/stores/theme.svelte'
   import { loadUIState, saveUIState, paneConstraints, getActiveExtension, setActiveExtension } from '$lib/stores/uiState.svelte'
   import { setPendingDeepLink } from '$lib/stores/extensionDeepLink.svelte'
@@ -916,6 +917,11 @@
     } catch (err) {
       console.error('Failed to check pending mailto:', err)
     }
+
+    // One background update check per launch. Fire-and-forget: it never
+    // blocks startup, stays silent when up to date or on failure, and
+    // only toasts when an update is ready.
+    runStartupUpdateCheck()
   })
 
   // Handle folder selection from sidebar (account tree)

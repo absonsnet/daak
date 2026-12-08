@@ -246,6 +246,10 @@ export function CancelOAuthFlow() {
   return window['go']['app']['App']['CancelOAuthFlow']();
 }
 
+export function CheckForUpdate() {
+  return window['go']['app']['App']['CheckForUpdate']();
+}
+
 export function CheckNotificationDeniedNotice() {
   return window['go']['app']['App']['CheckNotificationDeniedNotice']();
 }
@@ -256,10 +260,6 @@ export function CheckRecipientCerts(arg1) {
 
 export function CheckRecipientPGPKeys(arg1) {
   return window['go']['app']['App']['CheckRecipientPGPKeys'](arg1);
-}
-
-export function CheckForUpdate() {
-  return window['go']['app']['App']['CheckForUpdate']();
 }
 
 export function ClearOAuthCreds(arg1) {
