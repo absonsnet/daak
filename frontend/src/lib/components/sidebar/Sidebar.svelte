@@ -6,7 +6,6 @@
   import AccountDialog from '$lib/components/settings/AccountDialog.svelte'
   import DeleteAccountDialog from '$lib/components/settings/DeleteAccountDialog.svelte'
   import SettingsDialog from '$lib/components/settings/SettingsDialog.svelte'
-  import SidebarFooter from '$lib/components/kit/SidebarFooter.svelte'
   import { Button } from '$lib/components/ui/button'
   import { accountStore } from '$lib/stores/accounts.svelte'
   import { contactSourcesStore } from '$lib/stores/contactSources.svelte'
@@ -18,8 +17,6 @@
   import { account, folder } from '../../../../wailsjs/go/models'
   // @ts-ignore - wailsjs path
   import { GetUnifiedFolderUnreadCounts, GetAttentionCount, MailMerge_GetQueueStats, GetSendQueueStats } from '../../../../wailsjs/go/app/App'
-  import { formatDistanceToNow } from 'date-fns'
-  import { getCurrentDateFnsLocale } from '$lib/stores/settings.svelte'
   import { EventsOn, EventsEmit } from '../../../../wailsjs/runtime/runtime'
 
   // Folder item type for flat navigation list
@@ -571,28 +568,6 @@
     else accountsScrollTimer = next
   }
 
-  // Sync status: { accountName, label, percentage } — accountName + percentage are populated only when a sync is active
-  let syncStatus = $derived.by<{ accountName: string | null; label: string; percentage: number | null }>(() => {
-    if (accountStore.isAnySyncing) {
-      const syncingAcc = accountStore.accounts.find((a) => a.syncing)
-      if (syncingAcc) {
-        const accountName = syncingAcc.account.name
-        const progress = accountStore.getSyncProgress(syncingAcc.account.id)
-        if (progress) {
-          if (progress.phase === 'folders') return { accountName, label: $_('sidebar.syncingFolders'), percentage: null }
-          if (progress.phase === 'messages') return { accountName, label: $_('sidebar.fetchingMessageList'), percentage: null }
-          if (progress.phase === 'headers') return { accountName, label: $_('sidebar.fetchingHeaders', { values: { percentage: progress.percentage } }), percentage: progress.percentage }
-          return { accountName, label: $_('sidebar.syncingContent', { values: { percentage: progress.percentage } }), percentage: progress.percentage }
-        }
-        return { accountName, label: $_('sidebar.syncing'), percentage: null }
-      }
-      return { accountName: null, label: $_('sidebar.syncing'), percentage: null }
-    }
-    if (!accountStore.isOnline) return { accountName: null, label: $_('sidebar.offline'), percentage: null }
-    if (!accountStore.lastSyncTime) return { accountName: null, label: $_('sidebar.notSynced'), percentage: null }
-    return { accountName: null, label: $_('sidebar.synced', { values: { time: formatDistanceToNow(accountStore.lastSyncTime, { addSuffix: true, locale: getCurrentDateFnsLocale() }) } }), percentage: null }
-  })
-
   // Handle folder selection
   function handleFolderSelect(accountId: string, folderId: string, folderPath: string, folderName: string, folderType: string) {
     accountStore.selectFolder(accountId, folderId, folderPath, folderName)
@@ -1102,53 +1077,12 @@
     {/if}
   </div>
 
-  <!-- Footer: Sync Status + Settings. Chrome (padding/border/min-height)
-       lives in kit `SidebarFooter` so mail, calendar, and contacts all
-       render the same strip height. Mail's progress bar overlay + 2-line
-       leading content (account name + status label) pass through
-       SidebarFooter's overlay/leading snippets unchanged. -->
-  <SidebarFooter>
-    {#snippet overlay()}
-      {#if syncStatus.percentage !== null}
-        <div class="absolute top-0 left-0 right-0 h-1 bg-muted overflow-hidden">
-          <div
-            class="h-full bg-primary transition-all duration-300 ease-out"
-            style="width: {syncStatus.percentage}%"
-          ></div>
-        </div>
-      {/if}
-    {/snippet}
-    {#snippet leading()}
-      <button
-        class="flex-1 min-w-0 flex items-end gap-2 hover:text-foreground transition-colors text-left"
-        onclick={accountStore.isAnySyncing ? cancelSync : syncAllAccounts}
-        title={$_(accountStore.isAnySyncing ? 'sidebar.clickToCancel' : 'sidebar.syncAllAccounts')}
-      >
-        <Icon
-          icon="mdi:sync"
-          class="w-4 h-4 flex-shrink-0 {accountStore.isAnySyncing ? 'animate-spin' : ''}"
-        />
-        <div class="flex-1 min-w-0">
-          {#if syncStatus.accountName}
-            <div class="truncate text-foreground font-medium leading-tight mb-0.5">{syncStatus.accountName}</div>
-          {/if}
-          <span class="block leading-tight">{syncStatus.label}</span>
-        </div>
-      </button>
-    {/snippet}
-    {#snippet trailing()}
-      <button
-        class="p-1 hover:text-foreground hover:bg-muted rounded transition-colors relative"
-        onclick={() => showSettingsDialog = true}
-        title={$_('sidebar.settings')}
-      >
-        <Icon icon="mdi:cog" class="w-4 h-4" />
-        {#if contactSourcesStore.hasErrors}
-          <span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-destructive rounded-full border border-background"></span>
-        {/if}
-      </button>
-    {/snippet}
-  </SidebarFooter>
+  <!-- No footer strip: Sync All and Settings moved to the bottom of the
+       rail (ExtensionRail), and the sync status text / progress bar went
+       with them. Calendar and contacts keep their SidebarFooter strips —
+       theirs carry extension-specific sync status and settings — so the
+       mail sidebar simply gives the folder list the extra height instead
+       of keeping an empty strip for height parity. -->
 </div>
 
 <!-- Account Dialog -->
