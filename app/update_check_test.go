@@ -119,34 +119,37 @@ func withUpdateCheckServer(t *testing.T, status int, payload string) {
 }
 
 func TestCheckForUpdate_Available(t *testing.T) {
-	withUpdateCheckServer(t, http.StatusOK, releasePayload(t, "0.8.6", "https://example.com/linux.tar.gz"))
+	// 99.0.0 is newer than any real release, so this stays valid as the
+	// running Version moves up (a hardcoded near-future version broke
+	// once Version passed it).
+	withUpdateCheckServer(t, http.StatusOK, releasePayload(t, "99.0.0", "https://example.com/linux.tar.gz"))
 	app := &App{}
 	info, err := app.CheckForUpdate()
 	if err != nil {
 		t.Fatalf("CheckForUpdate() error: %v", err)
 	}
 	if !info.UpdateAvailable {
-		t.Error("UpdateAvailable = false, want true for 0.8.6 over 0.8.5")
+		t.Error("UpdateAvailable = false, want true for 99.0.0 over the running version")
 	}
 	if info.CurrentVersion != Version {
 		t.Errorf("CurrentVersion = %q, want %q", info.CurrentVersion, Version)
 	}
-	if info.LatestVersion != "0.8.6" {
-		t.Errorf("LatestVersion = %q, want %q", info.LatestVersion, "0.8.6")
+	if info.LatestVersion != "99.0.0" {
+		t.Errorf("LatestVersion = %q, want %q", info.LatestVersion, "99.0.0")
 	}
-	if info.AssetName != "Daak-v0.8.6-linux-amd64.tar.gz" {
+	if info.AssetName != "Daak-v99.0.0-linux-amd64.tar.gz" {
 		t.Errorf("AssetName = %q, want the linux amd64 tarball", info.AssetName)
 	}
 	if info.DownloadURL != "https://example.com/linux.tar.gz" {
 		t.Errorf("DownloadURL = %q, want the asset URL", info.DownloadURL)
 	}
-	if info.ReleaseURL != "https://github.com/absonsnet/daak/releases/tag/v0.8.6" {
+	if info.ReleaseURL != "https://github.com/absonsnet/daak/releases/tag/v99.0.0" {
 		t.Errorf("ReleaseURL = %q, unexpected", info.ReleaseURL)
 	}
 }
 
 func TestCheckForUpdate_UpToDate(t *testing.T) {
-	withUpdateCheckServer(t, http.StatusOK, releasePayload(t, "0.8.5", ""))
+	withUpdateCheckServer(t, http.StatusOK, releasePayload(t, Version, ""))
 	app := &App{}
 	info, err := app.CheckForUpdate()
 	if err != nil {
@@ -155,8 +158,8 @@ func TestCheckForUpdate_UpToDate(t *testing.T) {
 	if info.UpdateAvailable {
 		t.Error("UpdateAvailable = true, want false when the latest release is the running version")
 	}
-	if info.LatestVersion != "0.8.5" {
-		t.Errorf("LatestVersion = %q, want %q", info.LatestVersion, "0.8.5")
+	if info.LatestVersion != Version {
+		t.Errorf("LatestVersion = %q, want %q", info.LatestVersion, Version)
 	}
 	if info.AssetName != "" || info.DownloadURL != "" {
 		t.Errorf("AssetName/DownloadURL = %q/%q, want empty when up to date", info.AssetName, info.DownloadURL)
@@ -187,8 +190,8 @@ func TestCheckForUpdate_RateLimit(t *testing.T) {
 
 func TestCheckForUpdate_NoMatchingAsset(t *testing.T) {
 	// A newer release whose asset list has no linux amd64 build.
-	payload := `{"tag_name": "v0.8.6", "html_url": "https://github.com/absonsnet/daak/releases/tag/v0.8.6",
-		"assets": [{"name": "Daak-v0.8.6-MacOS-intel.dmg", "browser_download_url": "https://example.com/intel.dmg"}]}`
+	payload := `{"tag_name": "v99.0.0", "html_url": "https://github.com/absonsnet/daak/releases/tag/v99.0.0",
+		"assets": [{"name": "Daak-v99.0.0-MacOS-intel.dmg", "browser_download_url": "https://example.com/intel.dmg"}]}`
 	withUpdateCheckServer(t, http.StatusOK, payload)
 	app := &App{}
 	if _, err := app.CheckForUpdate(); err == nil {
@@ -270,6 +273,92 @@ func TestDownloadFile_DisallowedHost(t *testing.T) {
 	}
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
 		t.Error("downloadFile() created the destination file for a disallowed host")
+	}
+}
+
+// TestUpdateDownloadHosts_AllowList pins the production allow-list: the
+// github.com asset URL plus both object-store hosts GitHub redirects to.
+// Regression guard for the v0.8.6/v0.8.7 bug where every update download
+// failed because release-assets.githubusercontent.com was missing.
+func TestUpdateDownloadHosts_AllowList(t *testing.T) {
+	want := map[string]bool{
+		"github.com":                           true,
+		"release-assets.githubusercontent.com": true,
+		"objects.githubusercontent.com":        true,
+	}
+	if len(updateDownloadHosts) != len(want) {
+		t.Errorf("updateDownloadHosts has %d hosts %v, want exactly %v", len(updateDownloadHosts), updateDownloadHosts, want)
+	}
+	for host := range want {
+		if !updateDownloadHosts[host] {
+			t.Errorf("updateDownloadHosts is missing %q", host)
+		}
+	}
+}
+
+// TestDownloadFile_RedirectToAssetHost exercises the real download shape:
+// the github.com asset URL answers 302 to the object store, which serves
+// the bytes. Local servers stand in for both hosts (allow-listed for the
+// test); TestUpdateDownloadHosts_AllowList pins the production hosts.
+func TestDownloadFile_RedirectToAssetHost(t *testing.T) {
+	body := strings.Repeat("daak-update-bytes-", 1000)
+	assetStore := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(assetStore.Close)
+	allowTestHost(t, assetStore.URL)
+
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, assetStore.URL+"/Daak-v0.8.8-MacOS-intel.dmg?sig=test", http.StatusFound)
+	}))
+	t.Cleanup(github.Close)
+	allowTestHost(t, github.URL)
+
+	dest := filepath.Join(t.TempDir(), "Daak-v0.8.8-MacOS-intel.dmg")
+	var events [][2]int64
+	err := downloadFile(github.URL+"/releases/download/v0.8.8/Daak-v0.8.8-MacOS-intel.dmg", dest, func(downloaded, total int64) {
+		events = append(events, [2]int64{downloaded, total})
+	})
+	if err != nil {
+		t.Fatalf("downloadFile() through redirect error: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatalf("os.ReadFile(dest) error: %v", err)
+	}
+	if string(got) != body {
+		t.Errorf("downloaded %d bytes through redirect, want %d", len(got), len(body))
+	}
+	if len(events) == 0 {
+		t.Fatal("no progress events fired through redirect")
+	}
+	last := events[len(events)-1]
+	if last[0] != int64(len(body)) || last[1] != int64(len(body)) {
+		t.Errorf("last progress = %v, want [%d %d]", last, len(body), len(body))
+	}
+}
+
+// TestDownloadFile_RedirectToDisallowedHost proves the redirect check still
+// refuses a hop outside the allow-list, before any connection is made.
+func TestDownloadFile_RedirectToDisallowedHost(t *testing.T) {
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example.com/update.bin", http.StatusFound)
+	}))
+	t.Cleanup(github.Close)
+	allowTestHost(t, github.URL)
+
+	dest := filepath.Join(t.TempDir(), "update.bin")
+	err := downloadFile(github.URL+"/update.bin", dest, nil)
+	if err == nil {
+		t.Fatal("downloadFile() = nil error for a redirect to a non-allow-listed host, want an error")
+	}
+	if !strings.Contains(err.Error(), `redirect to host "evil.example.com" is not allowed`) {
+		t.Errorf("downloadFile() error = %q, want it to name the refused redirect host", err)
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Error("downloadFile() created the destination file for a disallowed redirect")
 	}
 }
 

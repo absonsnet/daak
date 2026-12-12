@@ -31,10 +31,12 @@ const updateCheckTimeout = 10 * time.Second
 
 // updateDownloadHosts are the only hosts a release download may come from:
 // the release asset URL itself (github.com, which redirects) and the
-// object store GitHub redirects to.
+// object stores GitHub redirects to (release-assets.githubusercontent.com
+// today; objects.githubusercontent.com was used before and may return).
 var updateDownloadHosts = map[string]bool{
-	"github.com":                    true,
-	"objects.githubusercontent.com": true,
+	"github.com":                           true,
+	"release-assets.githubusercontent.com": true,
+	"objects.githubusercontent.com":        true,
 }
 
 // UpdateInfo describes the result of an update check.
