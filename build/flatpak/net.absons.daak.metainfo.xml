@@ -399,6 +399,13 @@
   </provides>
 
   <releases>
+    <release version="0.8.8" date="2026-12-12">
+      <description>
+        <ul>
+          <li>Fixed the in-app update download: GitHub redirects release downloads to a host Daak did not allow, so downloading an update from Settings → About always failed; it now downloads the matching build as intended</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.7" date="2026-12-12">
       <description>
         <ul>

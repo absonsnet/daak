@@ -1,5 +1,10 @@
 # CHANGELOG
 
+**v0.8.8 - 12-12-2026**
+---
+
+- Fixed the in-app update download: GitHub redirects release downloads to a host Daak did not allow, so downloading an update from Settings → About always failed; it now downloads the matching build as intended
+
 **v0.8.7 - 12-12-2026**
 ---
 
