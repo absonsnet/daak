@@ -1,5 +1,10 @@
 # CHANGELOG
 
+**v0.8.7 - 12-12-2026**
+---
+
+- Settings and Sync All now live at the bottom of the vertical rail, which is always visible; the Sync All icon spins while syncing and clicking it cancels, and the old sidebar footer is gone so the folder list gains that height
+
 **v0.8.6 - 08-12-2026**
 ---
 

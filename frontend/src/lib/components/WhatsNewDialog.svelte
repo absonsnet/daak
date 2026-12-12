@@ -60,14 +60,14 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.6!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.7!</p>
 
-        <p>v0.8.6 brings button styles and an update check:</p>
+        <p>v0.8.7 moves Settings and Sync All onto the vertical rail:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>🎨 Button and icon styles: Default, Geary, KMail, Claws Mail and Outlook — pick yours in Settings → General</li>
-          <li>🔄 Check for updates in Settings → About — Daak finds the latest release and offers your build to download, and can check quietly on startup</li>
-          <li>🌍 The nine Spanish unsubscribe-confirm strings are now translated</li>
+          <li>🧭 The vertical rail is now always visible, with Sync All and Settings at the bottom</li>
+          <li>🔄 The Sync All icon spins while syncing — click it to cancel</li>
+          <li>📂 The old sidebar footer is gone, so the folder list gains that height</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>

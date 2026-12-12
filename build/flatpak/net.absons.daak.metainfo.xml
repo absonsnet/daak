@@ -399,6 +399,13 @@
   </provides>
 
   <releases>
+    <release version="0.8.7" date="2026-12-12">
+      <description>
+        <ul>
+          <li>Settings and Sync All now live at the bottom of the vertical rail, which is always visible; the Sync All icon spins while syncing and clicking it cancels, and the old sidebar footer is gone so the folder list gains that height</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.6" date="2026-12-08">
       <description>
         <ul>
