@@ -234,6 +234,24 @@ func (a *API) enrichCardDAVSourceID(out *coreapi.Contact, rec *contact.Record) {
 //   - SourceIDLocalCollected   → auto-collected local contacts only
 //   - <carddav uuid>           → a specific CardDAV source, paged via offset/limit
 func (a *API) ListContacts(filter coreapi.ContactFilter) ([]coreapi.Contact, error) {
+	page, err := a.ListContactsPage(filter)
+	if err != nil {
+		return nil, err
+	}
+	return page.Contacts, nil
+}
+
+// ListContactsPage is ListContacts plus the paging facts (hasMore / total /
+// next offset) the browse UI needs. Paging is exact in every view: walking
+// pages via NextOffset until HasMore is false yields every contact exactly
+// once, in stable fn/id order. In the merged "All" view dedupe happens
+// before the page is sliced out, so cross-source duplicates can neither
+// shrink a page (paging stopping early) nor repeat across a page boundary
+// (#529).
+func (a *API) ListContactsPage(filter coreapi.ContactFilter) (coreapi.ContactPage, error) {
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
 	switch {
 	case filter.SourceID == "":
 		return a.listMerged(filter)
@@ -970,104 +988,176 @@ func (a *API) SubscribeToContactEvents(types []coreapi.ContactEventType) (<-chan
 // listLocal returns local contacts as one-row-per-record (Phase 2b.2.a),
 // with multi-field sub-tables hydrated. Fixes the legacy duplicate-row UX
 // wart (one row per email).
-func (a *API) listLocal(filter coreapi.ContactFilter) ([]coreapi.Contact, error) {
+func (a *API) listLocal(filter coreapi.ContactFilter) (coreapi.ContactPage, error) {
 	if a.localStore == nil {
-		return nil, nil
+		return coreapi.ContactPage{Total: -1, NextOffset: filter.Offset}, nil
+	}
+	// Probe one row past the page so HasMore is exact — including when the
+	// total is an exact multiple of the page size, where guessing from the
+	// page length reports a phantom extra page. Limit <= 0 keeps the old
+	// "everything remaining" behaviour.
+	fetchLimit := filter.Limit
+	if fetchLimit > 0 {
+		fetchLimit++
 	}
 	kind := localKindFromSourceID(filter.SourceID)
 	records, err := a.localStore.ListRecords(contact.RecordFilter{
 		Source: "local",
 		Kind:   kind,
 		Query:  filter.Query,
-		Limit:  filter.Limit,
+		Limit:  fetchLimit,
 		Offset: filter.Offset,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("contacts.ListContacts (local): %w", err)
+		return coreapi.ContactPage{}, fmt.Errorf("contacts.ListContacts (local): %w", err)
+	}
+	hasMore := filter.Limit > 0 && len(records) > filter.Limit
+	if hasMore {
+		records = records[:filter.Limit]
 	}
 	out := make([]coreapi.Contact, 0, len(records))
 	for _, rec := range records {
 		out = append(out, fromRecord(rec))
 	}
-	return out, nil
+	return coreapi.ContactPage{
+		Contacts:   out,
+		HasMore:    hasMore,
+		Total:      -1,
+		NextOffset: filter.Offset + len(out),
+	}, nil
 }
 
 // listCardDAV returns CardDAV contacts as one-row-per-record, scoped to a
 // specific source. Uses ListRecordIDsForSource (which JOINs through addressbooks
 // to the source) + per-id contact.Store.GetRecord to hydrate the full
 // multi-field shape.
-func (a *API) listCardDAV(filter coreapi.ContactFilter) ([]coreapi.Contact, error) {
+func (a *API) listCardDAV(filter coreapi.ContactFilter) (coreapi.ContactPage, error) {
 	if a.carddavStore == nil || a.localStore == nil {
-		return nil, nil
+		return coreapi.ContactPage{Total: -1, NextOffset: filter.Offset}, nil
 	}
-	ids, err := a.carddavStore.ListRecordIDsForSource(filter.SourceID, filter.Query, filter.Offset, filter.Limit)
-	if err != nil {
-		return nil, fmt.Errorf("contacts.ListContacts (carddav %s): %w", filter.SourceID, err)
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50 // matches ListRecordIDsForSource's own default
 	}
-	out := make([]coreapi.Contact, 0, len(ids))
-	for _, id := range ids {
-		rec, err := a.localStore.GetRecord(id)
+	// Fill the page plus one probe row, fetching further batches if some ids
+	// no longer hydrate (record deleted under us) — a short page must mean
+	// "nothing left", never "some rows vanished". nextAfter[i] is the raw
+	// offset just past out[i], so NextOffset never skips or repeats a row
+	// even when the probe row is trimmed off.
+	out := make([]coreapi.Contact, 0, limit+1)
+	nextAfter := make([]int, 0, limit+1)
+	consumed := 0
+	for len(out) <= limit {
+		batch := limit + 1 - len(out)
+		ids, err := a.carddavStore.ListRecordIDsForSource(filter.SourceID, filter.Query, filter.Offset+consumed, batch)
 		if err != nil {
-			continue
+			return coreapi.ContactPage{}, fmt.Errorf("contacts.ListContacts (carddav %s): %w", filter.SourceID, err)
 		}
-		if rec == nil {
-			continue
+		if len(ids) == 0 {
+			break
 		}
-		c := fromRecord(rec)
-		// Override SourceID with the actual sidebar source UUID the caller
-		// asked for (the record's source_ref is the addressbook id, not the
-		// source id — the join in ListRecordIDsForSource scoped to the source).
-		c.SourceID = filter.SourceID
-		out = append(out, c)
+		for i, id := range ids {
+			rec, err := a.localStore.GetRecord(id)
+			if err != nil || rec == nil {
+				continue
+			}
+			c := fromRecord(rec)
+			// Override SourceID with the actual sidebar source UUID the caller
+			// asked for (the record's source_ref is the addressbook id, not the
+			// source id — the join in ListRecordIDsForSource scoped to the source).
+			c.SourceID = filter.SourceID
+			out = append(out, c)
+			nextAfter = append(nextAfter, filter.Offset+consumed+i+1)
+		}
+		consumed += len(ids)
+		if len(ids) < batch {
+			break // source exhausted
+		}
 	}
-	return out, nil
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+		nextAfter = nextAfter[:limit]
+	}
+	nextOffset := filter.Offset + consumed
+	if len(nextAfter) > 0 {
+		nextOffset = nextAfter[len(nextAfter)-1]
+	}
+	return coreapi.ContactPage{
+		Contacts:   out,
+		HasMore:    hasMore,
+		Total:      -1,
+		NextOffset: nextOffset,
+	}, nil
 }
 
-func (a *API) listMerged(filter coreapi.ContactFilter) ([]coreapi.Contact, error) {
+func (a *API) listMerged(filter coreapi.ContactFilter) (coreapi.ContactPage, error) {
 	if a.localStore == nil {
-		return nil, nil
+		return coreapi.ContactPage{Total: -1, NextOffset: filter.Offset}, nil
 	}
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
 	}
-	// "All" view: list records across local + carddav/OAuth sources (Source==""
-	// returns both). Record-driven, NOT the email-keyed Search — so email-less /
-	// phone-only contacts appear here, not just in the per-source view. Dedupe by
-	// name+primary-email so a person collected locally AND synced from a source
-	// shows once; email-less records key by id so they never collapse together.
-	records, err := a.localStore.ListRecords(contact.RecordFilter{
-		Source: "",
-		Query:  filter.Query,
-		Limit:  limit,
-		Offset: filter.Offset,
-	})
+	// "All" view: records across local + carddav/OAuth sources, record-driven
+	// (NOT the email-keyed Search) so email-less / phone-only contacts appear
+	// here, not just in the per-source view. Dedupe by name+first-email so a
+	// person collected locally AND synced from a source shows once; email-less
+	// records key by id so they never collapse together.
+	//
+	// Dedupe runs over the full summary list BEFORE the page is sliced out
+	// (#529): applying limit/offset to the raw stream first made pages come
+	// back short wherever duplicates sat (the UI read that as "no more" and
+	// stopped early) and showed a duplicate pair split across a page boundary
+	// twice. Only the page's records are hydrated.
+	summaries, err := a.localStore.ListRecordSummaries(filter.Query)
 	if err != nil {
-		return nil, fmt.Errorf("contacts.ListContacts (all): %w", err)
+		return coreapi.ContactPage{}, fmt.Errorf("contacts.ListContacts (all): %w", err)
 	}
-	out := make([]coreapi.Contact, 0, len(records))
-	seen := make(map[string]struct{}, len(records))
-	for _, rec := range records {
-		c := fromRecord(rec)
-		key := mergeDedupeKey(c)
+	seen := make(map[string]struct{}, len(summaries))
+	ids := make([]string, 0, len(summaries))
+	for _, sum := range summaries {
+		key := mergeDedupeKey(sum.Fn, sum.FirstEmail, sum.ID)
 		if _, dup := seen[key]; dup {
 			continue
 		}
 		seen[key] = struct{}{}
-		out = append(out, c)
+		ids = append(ids, sum.ID)
 	}
-	return out, nil
+	total := len(ids)
+	start := filter.Offset
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if end > total {
+		end = total
+	}
+	out := make([]coreapi.Contact, 0, end-start)
+	for _, id := range ids[start:end] {
+		rec, err := a.localStore.GetRecord(id)
+		if err != nil || rec == nil {
+			continue
+		}
+		out = append(out, fromRecord(rec))
+	}
+	return coreapi.ContactPage{
+		Contacts:   out,
+		HasMore:    end < total,
+		Total:      total,
+		NextOffset: end,
+	}, nil
 }
 
 // mergeDedupeKey collapses the same person appearing in multiple sources in the
 // "All" view. Keyed by lowercased name + first email; an email-less record
 // falls back to its record id so distinct phone-only contacts never merge.
-func mergeDedupeKey(c coreapi.Contact) string {
-	name := strings.ToLower(strings.TrimSpace(c.Name))
-	if len(c.Emails) > 0 && c.Emails[0] != "" {
-		return name + "|" + strings.ToLower(strings.TrimSpace(c.Emails[0]))
+func mergeDedupeKey(name, firstEmail, id string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if firstEmail != "" {
+		return name + "|" + strings.ToLower(strings.TrimSpace(firstEmail))
 	}
-	return name + "|#" + c.ID
+	return name + "|#" + id
 }
 
 // ResizeContactPhoto takes a base64-encoded image (PNG / JPEG / WEBP / GIF),

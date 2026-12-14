@@ -577,7 +577,7 @@ func (v *ViewerApp) spawnComposer(accountID, mode, messageID, draftID, mailtoURL
 	if err != nil {
 		return fmt.Errorf("failed to create stdin pipe: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := platform.StartAndReap(cmd); err != nil {
 		return fmt.Errorf("failed to start composer: %w", err)
 	}
 	go func() {
@@ -1650,7 +1650,7 @@ func (v *ViewerApp) OpenURL(url string) error {
 	default:
 		return fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := platform.StartAndReap(cmd); err != nil {
 		log.Error().Err(err).Str("url", url).Msg("Failed to open URL in browser")
 		return fmt.Errorf("failed to open URL: %w", err)
 	}
@@ -1964,7 +1964,7 @@ func (v *ViewerApp) openFile(path string) error {
 	default:
 		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
 	}
-	return cmd.Start()
+	return platform.StartAndReap(cmd)
 }
 
 // validateOpenPath checks that the path is under an allowed root directory.
@@ -2029,7 +2029,7 @@ func (v *ViewerApp) OpenFolder(path string) error {
 	default:
 		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
 	}
-	return cmd.Start()
+	return platform.StartAndReap(cmd)
 }
 
 // SaveAllAttachments shows a folder picker and saves all attachments.

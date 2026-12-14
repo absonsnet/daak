@@ -60,14 +60,12 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.7!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.8!</p>
 
-        <p>v0.8.7 moves Settings and Sync All onto the vertical rail:</p>
+        <p>v0.8.8 is a small fix release:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>🧭 The vertical rail is now always visible, with Sync All and Settings at the bottom</li>
-          <li>🔄 The Sync All icon spins while syncing — click it to cancel</li>
-          <li>📂 The old sidebar footer is gone, so the folder list gains that height</li>
+          <li>⬇️ Fixed the in-app update download — GitHub redirects release downloads to a host Daak did not allow, so downloading an update from Settings → About always failed; it now downloads the matching build as intended</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>

@@ -113,12 +113,11 @@ func runDialogCmd(cmd *exec.Cmd, block bool) bool {
 		_ = cmd.Run()
 		return true
 	}
-	if err := cmd.Start(); err != nil {
+	// StartAndReap reaps the child so we don't leave a zombie if the parent
+	// outlives the dialog.
+	if err := StartAndReap(cmd); err != nil {
 		return false
 	}
-	// Reap the child in a goroutine so we don't leave a zombie if the parent
-	// outlives the dialog.
-	go func() { _ = cmd.Wait() }()
 	return true
 }
 
@@ -228,5 +227,5 @@ func openURLBestEffort(url string) {
 	if err := PortalOpenURI(url); err == nil {
 		return
 	}
-	_ = exec.Command("xdg-open", url).Start()
+	_ = StartAndReap(exec.Command("xdg-open", url))
 }

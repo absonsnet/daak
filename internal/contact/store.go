@@ -907,6 +907,52 @@ func (s *Store) ListRecords(filter RecordFilter) ([]*Record, error) {
 	return records, nil
 }
 
+// ListRecordSummaries returns the identity of every record across all
+// sources (local + carddav/OAuth), in the same fn/id order ListRecords uses,
+// with the same case-insensitive name/email substring query. It deliberately
+// does not page or hydrate: the caller dedupes the full summary list first
+// and only then slices out a page, so cross-source duplicates can neither
+// shrink a page nor repeat across a page boundary (#529). One lightweight
+// query over three columns, even for a large address book.
+func (s *Store) ListRecordSummaries(query string) ([]RecordSummary, error) {
+	sqlQuery := `
+		SELECT cr.id, COALESCE(cr.fn, ''),
+		       COALESCE((
+		           SELECT ce.email FROM contact_emails ce
+		           WHERE ce.record_id = cr.id
+		           ORDER BY ce.is_primary DESC, ce.send_count DESC, ce.email ASC
+		           LIMIT 1
+		       ), '')
+		FROM contact_records cr`
+	var args []any
+	if query != "" {
+		// Match on fn OR any email belonging to the record — same condition
+		// as ListRecords.
+		pattern := "%" + strings.ToLower(query) + "%"
+		sqlQuery += `
+		WHERE (LOWER(COALESCE(cr.fn, '')) LIKE ? OR cr.id IN (SELECT record_id FROM contact_emails WHERE LOWER(email) LIKE ?))`
+		args = append(args, pattern, pattern)
+	}
+	sqlQuery += `
+		ORDER BY COALESCE(cr.fn, '') ASC, cr.id ASC`
+
+	rows, err := s.db.Query(sqlQuery, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list record summaries: %w", err)
+	}
+	defer rows.Close()
+
+	var summaries []RecordSummary
+	for rows.Next() {
+		var sum RecordSummary
+		if err := rows.Scan(&sum.ID, &sum.Fn, &sum.FirstEmail); err != nil {
+			continue
+		}
+		summaries = append(summaries, sum)
+	}
+	return summaries, rows.Err()
+}
+
 // DBOrTx is the minimal interface satisfied by both *sql.DB and *sql.Tx —
 // used by UpsertRecordTx so callers can compose record writes with their own
 // table ops in a shared transaction (e.g., carddav.Store writing

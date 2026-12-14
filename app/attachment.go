@@ -245,7 +245,7 @@ func (a *App) openFile(path string) error {
 		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
 	}
 
-	return cmd.Start()
+	return platform.StartAndReap(cmd)
 }
 
 // validateOpenPath checks that the path is under an allowed root directory
@@ -322,7 +322,7 @@ func (a *App) OpenFolder(path string) error {
 		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
 	}
 
-	return cmd.Start()
+	return platform.StartAndReap(cmd)
 }
 
 // saveAllResultError builds the partial-failure error for a Save All

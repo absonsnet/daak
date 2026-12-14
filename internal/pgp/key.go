@@ -3,6 +3,7 @@ package pgp
 import (
 	"bytes"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -61,18 +62,39 @@ func ExtractKeyMetadata(entity *openpgp.Entity) *Key {
 	createdAt := pk.CreationTime
 	key.CreatedAtKey = &createdAt
 
-	// Extract user ID and email
+	// Addresses: entity.Identities is a map, so pick deterministically.
+	// A key may carry several user IDs (one per account or alias it
+	// serves); Emails holds all of them, Email the first, and UserID
+	// the identity carrying that address. Callers filing the key under
+	// a specific account re-point Email at that account's address.
+	key.Emails = KeyEmails(entity)
+	if len(key.Emails) > 0 {
+		key.Email = key.Emails[0]
+	}
 	for _, ident := range entity.Identities {
-		key.UserID = ident.Name
-		if ident.UserId != nil && ident.UserId.Email != "" {
-			key.Email = ident.UserId.Email
+		if key.UserID == "" {
+			key.UserID = ident.Name
 		}
-		// Check expiration from self-signature
-		if ident.SelfSignature != nil && ident.SelfSignature.KeyLifetimeSecs != nil {
-			expiry := pk.CreationTime.Add(time.Duration(*ident.SelfSignature.KeyLifetimeSecs) * time.Second)
-			key.ExpiresAtKey = &expiry
+		if ident.UserId != nil && key.Email != "" &&
+			strings.EqualFold(ident.UserId.Email, key.Email) {
+			key.UserID = ident.Name
+			// Expiration from the chosen identity's self-signature.
+			if ident.SelfSignature != nil && ident.SelfSignature.KeyLifetimeSecs != nil {
+				expiry := pk.CreationTime.Add(time.Duration(*ident.SelfSignature.KeyLifetimeSecs) * time.Second)
+				key.ExpiresAtKey = &expiry
+			}
 		}
-		break // Use first identity
+	}
+	if key.ExpiresAtKey == nil {
+		// No identity matched Email (or it carried no lifetime): fall
+		// back to any identity's self-signature lifetime.
+		for _, ident := range entity.Identities {
+			if ident.SelfSignature != nil && ident.SelfSignature.KeyLifetimeSecs != nil {
+				expiry := pk.CreationTime.Add(time.Duration(*ident.SelfSignature.KeyLifetimeSecs) * time.Second)
+				key.ExpiresAtKey = &expiry
+				break
+			}
+		}
 	}
 
 	// Check if key is expired
@@ -97,6 +119,46 @@ func ExtractEmailFromKey(entity *openpgp.Entity) string {
 		}
 	}
 	return ""
+}
+
+// KeyEmails returns every address carried by the entity's user IDs,
+// lower-cased, de-duplicated and sorted. One key may serve several
+// accounts or aliases, each with its own user ID on the same key.
+func KeyEmails(entity *openpgp.Entity) []string {
+	seen := make(map[string]bool)
+	var emails []string
+	for _, ident := range entity.Identities {
+		if ident.UserId == nil {
+			continue
+		}
+		email := strings.ToLower(strings.TrimSpace(ident.UserId.Email))
+		if email == "" || seen[email] {
+			continue
+		}
+		seen[email] = true
+		emails = append(emails, email)
+	}
+	sort.Strings(emails)
+	return emails
+}
+
+// joinEmails / splitEmails map Key.Emails to the comma-joined column form.
+func joinEmails(emails []string) string {
+	return strings.Join(emails, ",")
+}
+
+func splitEmails(s string) []string {
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // IsKeyExpired checks if a PGP entity's primary key is expired
