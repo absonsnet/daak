@@ -2,10 +2,12 @@ package pgp
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -34,12 +36,48 @@ func NewDecryptor(store *Store, credStore *credentials.Store, log zerolog.Logger
 // Used for decrypting encrypted draft body data.
 // recipientEmail narrows the key search to the matching identity; falls back to all keys.
 func (d *Decryptor) DecryptBytes(accountID, recipientEmail string, encryptedData []byte) ([]byte, error) {
-	// Try identity-specific key first, fall back to all account keys
-	keyring, err := d.buildKeyringForEmail(accountID, recipientEmail)
+	decrypted, err := d.decryptWithKeyrings(accountID, recipientEmail, encryptedData)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decrypt data: %w", err)
+	}
+	return decrypted, nil
+}
+
+// decryptWithKeyrings decrypts armored or binary OpenPGP data, trying the
+// identity-specific key first and then every private key on the account.
+// The retry matters when an account holds more than one key for the same
+// email address (for example a renewed key alongside its predecessor):
+// the identity lookup returns a single key, and a message encrypted to
+// the other one must still decrypt instead of failing with
+// "openpgp: incorrect key".
+func (d *Decryptor) decryptWithKeyrings(accountID, recipientEmail string, encryptedData []byte) ([]byte, error) {
+	keyring, narrowed, err := d.buildKeyringForEmail(accountID, recipientEmail)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build keyring: %w", err)
 	}
 
+	decrypted, err := decryptOpenPGP(keyring, encryptedData)
+	if err == nil {
+		return decrypted, nil
+	}
+	if !narrowed {
+		return nil, err
+	}
+
+	allKeys, allErr := d.buildPrivateKeyring(accountID)
+	if allErr != nil {
+		return nil, err
+	}
+	decrypted, retryErr := decryptOpenPGP(allKeys, encryptedData)
+	if retryErr != nil {
+		return nil, retryErr
+	}
+	return decrypted, nil
+}
+
+// decryptOpenPGP decrypts one armored or binary OpenPGP message with the
+// given keyring.
+func decryptOpenPGP(keyring openpgp.EntityList, encryptedData []byte) ([]byte, error) {
 	// Try to read as armored first, then binary
 	var reader io.Reader
 	block, err := armor.Decode(bytes.NewReader(encryptedData))
@@ -51,15 +89,10 @@ func (d *Decryptor) DecryptBytes(accountID, recipientEmail string, encryptedData
 
 	md, err := openpgp.ReadMessage(reader, keyring, nil, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt data: %w", err)
+		return nil, err
 	}
 
-	decrypted, err := io.ReadAll(md.UnverifiedBody)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read decrypted data: %w", err)
-	}
-
-	return decrypted, nil
+	return io.ReadAll(md.UnverifiedBody)
 }
 
 // DecryptMessage decrypts a PGP/MIME encrypted message (RFC 3156).
@@ -123,37 +156,51 @@ func (d *Decryptor) DecryptMessage(accountID, recipientEmail string, raw []byte)
 		return nil, true, fmt.Errorf("failed to read encrypted data: %w", err)
 	}
 
-	// Try identity-specific key first, fall back to all account keys
-	keyring, err := d.buildKeyringForEmail(accountID, recipientEmail)
+	// Some clients transfer-encode the encrypted part (base64 or
+	// quoted-printable) instead of sending the armored block as-is.
+	// multipart.Reader does not undo that encoding, so do it here
+	// before handing the bytes to OpenPGP.
+	encData, err = decodeTransferEncoding(encPart.Header.Get("Content-Transfer-Encoding"), encData)
 	if err != nil {
-		return nil, true, fmt.Errorf("failed to build keyring: %w", err)
+		return nil, true, fmt.Errorf("failed to decode encrypted part: %w", err)
 	}
 
-	// Try to read as armored first, then binary
-	var encReader io.Reader
-	block, armorErr := armor.Decode(bytes.NewReader(encData))
-	if armorErr == nil {
-		encReader = block.Body
-	} else {
-		encReader = bytes.NewReader(encData)
-	}
-
-	md, err := openpgp.ReadMessage(encReader, keyring, nil, nil)
+	decrypted, err := d.decryptWithKeyrings(accountID, recipientEmail, encData)
 	if err != nil {
 		return nil, true, fmt.Errorf("failed to decrypt message: %w", err)
-	}
-
-	decrypted, err := io.ReadAll(md.UnverifiedBody)
-	if err != nil {
-		return nil, true, fmt.Errorf("failed to read decrypted message: %w", err)
 	}
 
 	d.log.Info().Str("accountID", accountID).Msg("Successfully decrypted PGP message")
 	return decrypted, true, nil
 }
 
-// buildKeyringForEmail builds a keyring preferring the key matching recipientEmail, falling back to all keys.
-func (d *Decryptor) buildKeyringForEmail(accountID, recipientEmail string) (openpgp.EntityList, error) {
+// decodeTransferEncoding undoes a MIME Content-Transfer-Encoding on the
+// encrypted part. Unknown or identity encodings return the data as-is.
+func decodeTransferEncoding(encoding string, data []byte) ([]byte, error) {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "base64":
+		// Base64 in MIME is line-wrapped; the decoder skips newlines
+		// only in the streaming form, so strip whitespace first.
+		cleaned := strings.Map(func(r rune) rune {
+			switch r {
+			case '\r', '\n', ' ', '\t':
+				return -1
+			}
+			return r
+		}, string(data))
+		return base64.StdEncoding.DecodeString(cleaned)
+	case "quoted-printable":
+		return io.ReadAll(quotedprintable.NewReader(bytes.NewReader(data)))
+	default:
+		return data, nil
+	}
+}
+
+// buildKeyringForEmail builds a keyring preferring the key matching
+// recipientEmail, falling back to all keys. The boolean reports whether
+// the keyring was narrowed to that single identity key, in which case a
+// failed decryption is worth retrying with every account key.
+func (d *Decryptor) buildKeyringForEmail(accountID, recipientEmail string) (openpgp.EntityList, bool, error) {
 	if recipientEmail != "" {
 		key, _, err := d.store.GetKeyByEmail(accountID, recipientEmail)
 		if err == nil && key != nil {
@@ -161,13 +208,14 @@ func (d *Decryptor) buildKeyringForEmail(accountID, recipientEmail string) (open
 			if keyErr == nil {
 				entities, parseErr := ParseArmoredKey(string(armoredPrivate))
 				if parseErr == nil && len(entities) > 0 {
-					return entities, nil
+					return entities, true, nil
 				}
 			}
 		}
 		d.log.Debug().Str("email", recipientEmail).Msg("No identity-specific PGP key found, falling back to all keys")
 	}
-	return d.buildPrivateKeyring(accountID)
+	keyring, err := d.buildPrivateKeyring(accountID)
+	return keyring, false, err
 }
 
 // buildPrivateKeyring creates an openpgp.EntityList from all private keys for an account

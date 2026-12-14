@@ -29,8 +29,12 @@ func NewStore(db *sql.DB, log zerolog.Logger) *Store {
 // row; re-importing it into an account that already has it refreshes
 // that account's row in place and adopts the existing row's ID into
 // key.ID, so callers storing the private key or setting the default
-// address the row that actually exists. Other accounts' rows are
-// never touched.
+// address the row that actually exists. Leaving a freshly generated ID
+// in place would orphan the private key under an ID no listing ever
+// returns, and decryption would then fail with "credential not found"
+// even though the key is listed (upstream aerion#360). Other accounts'
+// rows are never touched. The stored private key itself is left
+// untouched here; the caller overwrites it when the import carries one.
 func (s *Store) SaveKey(key *Key, publicKeyArmored string) error {
 	if key.ID == "" {
 		key.ID = uuid.New().String()

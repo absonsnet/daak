@@ -385,12 +385,18 @@ func (s *Store) SetPGPPrivateKey(keyID string, armoredKey []byte) error {
 		return fmt.Errorf("failed to encrypt PGP private key: %w", err)
 	}
 
-	_, err = s.db.Exec(
+	result, err := s.db.Exec(
 		"UPDATE pgp_keys SET encrypted_private_key = ? WHERE id = ?",
 		encrypted, keyID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to store encrypted PGP private key: %w", err)
+	}
+	// A key ID with no pgp_keys row would silently drop the private key
+	// while the import reports success, leaving a listed key that can
+	// never decrypt or sign. Fail loudly instead (upstream aerion#360).
+	if rows, rowsErr := result.RowsAffected(); rowsErr == nil && rows == 0 {
+		return fmt.Errorf("failed to store encrypted PGP private key: no PGP key row for ID %s", keyID)
 	}
 
 	s.log.Debug().Str("key_id", keyID).Msg("PGP private key stored in encrypted database")
