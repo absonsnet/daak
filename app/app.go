@@ -1725,9 +1725,9 @@ func (a *App) OpenURL(url string) error {
 		return fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
 	}
 
-	// Start the command without waiting for it to complete
-	// Browser opening should be async - we don't need to wait
-	if err := cmd.Start(); err != nil {
+	// Start the command without blocking on it: browser opening is
+	// fire-and-forget, but the child is still reaped (issue #531).
+	if err := platform.StartAndReap(cmd); err != nil {
 		log.Error().Err(err).Str("url", url).Msg("Failed to open URL in browser")
 		return fmt.Errorf("failed to open URL: %w", err)
 	}
