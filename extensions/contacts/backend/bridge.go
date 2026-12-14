@@ -190,26 +190,31 @@ func (b *ContactsBridge) emitConflict(err error) bool {
 // $wailsjs/go/app/App.
 // ============================================================================
 
-// Contacts_ListContactsForBrowse returns contacts filtered by sourceID:
+// Contacts_ListContactsForBrowse returns one page of contacts filtered by
+// sourceID, with exact hasMore/total/nextOffset paging facts:
 //   - ""                            → merged (local + carddav, search applied)
 //   - SourceIDLocal                 → core local contacts only
 //   - <carddav source UUID>         → contacts from a specific CardDAV source
 //
 // Gated on the extension being enabled — disabled returns nil so the
 // frontend can call this unconditionally without checking state.
-func (b *ContactsBridge) Contacts_ListContactsForBrowse(query, sourceID string, limit, offset int) ([]coreapi.Contact, error) {
+func (b *ContactsBridge) Contacts_ListContactsForBrowse(query, sourceID string, limit, offset int) (*coreapi.ContactPage, error) {
 	if !b.gateEnabled() {
 		return nil, nil
 	}
 	if err := b.ensureInit(); err != nil {
 		return nil, err
 	}
-	return b.api.ListContacts(coreapi.ContactFilter{
+	page, err := b.api.ListContactsPage(coreapi.ContactFilter{
 		Query:    query,
 		SourceID: sourceID,
 		Limit:    limit,
 		Offset:   offset,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &page, nil
 }
 
 // Contacts_GetContactDetail returns a single contact by email (if argument

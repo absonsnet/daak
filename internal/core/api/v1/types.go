@@ -189,6 +189,23 @@ type ContactFilter struct {
 	Offset   int    `json:"offset,omitempty"`
 }
 
+// ContactPage is one page of a paged contact listing plus the paging facts
+// only the backend knows. The frontend must not guess "more remain" from the
+// page length: in the merged "All" view a page is deduped across sources, so
+// its length says nothing about what is left (#529).
+type ContactPage struct {
+	Contacts []Contact `json:"contacts"`
+	// HasMore reports whether another page exists after this one.
+	HasMore bool `json:"hasMore"`
+	// Total is the number of contacts in the full (deduped, for "All")
+	// listing. -1 when the backend did not count it (per-source listings
+	// probe one row past the page instead of counting).
+	Total int `json:"total"`
+	// NextOffset is the offset to request for the next page. It advances by
+	// the rows the backend consumed, which is not always len(Contacts).
+	NextOffset int `json:"nextOffset"`
+}
+
 // Unregister is returned from UI/Event registration calls. Callers invoke
 // it to remove the registration (e.g., on extension disable or shutdown).
 type Unregister func()

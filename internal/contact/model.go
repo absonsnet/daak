@@ -140,3 +140,14 @@ type RecordFilter struct {
 	Limit     int
 	Offset    int
 }
+
+// RecordSummary is the lightweight identity of one record: enough to dedupe
+// and page the merged "All" listing without hydrating every record's
+// sub-tables. FirstEmail is the record's first email in the same order
+// GetRecord returns them (primary first, then most-sent, then A-Z), or ""
+// for an email-less record.
+type RecordSummary struct {
+	ID         string
+	Fn         string
+	FirstEmail string
+}
