@@ -24,24 +24,47 @@ func NewStore(db *sql.DB, log zerolog.Logger) *Store {
 	}
 }
 
-// SaveKey stores a user's PGP key
+// SaveKey stores a user's PGP key for one account. The same key
+// (fingerprint) may be attached to several accounts, each with its own
+// row; re-importing it into an account that already has it refreshes
+// that account's row in place and adopts the existing row's ID into
+// key.ID, so callers storing the private key or setting the default
+// address the row that actually exists. Other accounts' rows are
+// never touched.
 func (s *Store) SaveKey(key *Key, publicKeyArmored string) error {
 	if key.ID == "" {
 		key.ID = uuid.New().String()
 	}
+	emails := key.Emails
+	if len(emails) == 0 && key.Email != "" {
+		emails = []string{strings.ToLower(strings.TrimSpace(key.Email))}
+	}
 
-	_, err := s.db.Exec(`
-		INSERT INTO pgp_keys (id, account_id, email, key_id, fingerprint, user_id,
+	// encrypted_private_key is deliberately absent from the update:
+	// re-import must not wipe the stored private key before the caller
+	// writes the freshly imported one. is_default only ever turns on
+	// here, so re-importing the current default cannot clear it.
+	err := s.db.QueryRow(`
+		INSERT INTO pgp_keys (id, account_id, email, emails, key_id, fingerprint, user_id,
 			algorithm, key_size, created_at_key, expires_at_key, public_key_armored,
 			is_default, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(fingerprint) DO UPDATE SET
-			account_id = excluded.account_id,
-			is_default = excluded.is_default`,
-		key.ID, key.AccountID, key.Email, key.KeyID, key.Fingerprint, key.UserID,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(account_id, fingerprint) DO UPDATE SET
+			email = excluded.email,
+			emails = excluded.emails,
+			key_id = excluded.key_id,
+			user_id = excluded.user_id,
+			algorithm = excluded.algorithm,
+			key_size = excluded.key_size,
+			created_at_key = excluded.created_at_key,
+			expires_at_key = excluded.expires_at_key,
+			public_key_armored = excluded.public_key_armored,
+			is_default = MAX(is_default, excluded.is_default)
+		RETURNING id`,
+		key.ID, key.AccountID, key.Email, joinEmails(emails), key.KeyID, key.Fingerprint, key.UserID,
 		key.Algorithm, key.KeySize, key.CreatedAtKey, key.ExpiresAtKey,
 		publicKeyArmored, key.IsDefault, time.Now(),
-	)
+	).Scan(&key.ID)
 	return err
 }
 
@@ -49,15 +72,15 @@ func (s *Store) SaveKey(key *Key, publicKeyArmored string) error {
 func (s *Store) GetKey(id string) (*Key, string, error) {
 	key := &Key{}
 	var publicKeyArmored string
+	var emails string
 	var createdAtKey, expiresAtKey sql.NullTime
-
 	err := s.db.QueryRow(`
-		SELECT id, account_id, email, key_id, fingerprint, user_id,
+		SELECT id, account_id, email, emails, key_id, fingerprint, user_id,
 			algorithm, key_size, created_at_key, expires_at_key, public_key_armored,
 			is_default, created_at
 		FROM pgp_keys WHERE id = ?`, id,
 	).Scan(
-		&key.ID, &key.AccountID, &key.Email, &key.KeyID, &key.Fingerprint, &key.UserID,
+		&key.ID, &key.AccountID, &key.Email, &emails, &key.KeyID, &key.Fingerprint, &key.UserID,
 		&key.Algorithm, &key.KeySize, &createdAtKey, &expiresAtKey,
 		&publicKeyArmored, &key.IsDefault, &key.CreatedAt,
 	)
@@ -65,6 +88,7 @@ func (s *Store) GetKey(id string) (*Key, string, error) {
 		return nil, "", err
 	}
 
+	key.Emails = splitEmails(emails)
 	if createdAtKey.Valid {
 		key.CreatedAtKey = &createdAtKey.Time
 	}
@@ -79,7 +103,7 @@ func (s *Store) GetKey(id string) (*Key, string, error) {
 // ListKeys returns all PGP keys for an account
 func (s *Store) ListKeys(accountID string) ([]*Key, error) {
 	rows, err := s.db.Query(`
-		SELECT id, account_id, email, key_id, fingerprint, user_id,
+		SELECT id, account_id, email, emails, key_id, fingerprint, user_id,
 			algorithm, key_size, created_at_key, expires_at_key,
 			is_default, created_at
 		FROM pgp_keys WHERE account_id = ?
@@ -93,16 +117,18 @@ func (s *Store) ListKeys(accountID string) ([]*Key, error) {
 	var keys []*Key
 	for rows.Next() {
 		key := &Key{}
+		var emails string
 		var createdAtKey, expiresAtKey sql.NullTime
 
 		if err := rows.Scan(
-			&key.ID, &key.AccountID, &key.Email, &key.KeyID, &key.Fingerprint, &key.UserID,
+			&key.ID, &key.AccountID, &key.Email, &emails, &key.KeyID, &key.Fingerprint, &key.UserID,
 			&key.Algorithm, &key.KeySize, &createdAtKey, &expiresAtKey,
 			&key.IsDefault, &key.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
 
+		key.Emails = splitEmails(emails)
 		if createdAtKey.Valid {
 			key.CreatedAtKey = &createdAtKey.Time
 		}
@@ -159,16 +185,20 @@ func (s *Store) SetDefaultKey(accountID, keyID string) error {
 func (s *Store) GetKeyByEmail(accountID, email string) (*Key, string, error) {
 	key := &Key{}
 	var publicKeyArmored string
+	var emails string
 	var createdAtKey, expiresAtKey sql.NullTime
-
 	err := s.db.QueryRow(`
-		SELECT id, account_id, email, key_id, fingerprint, user_id,
+		SELECT id, account_id, email, emails, key_id, fingerprint, user_id,
 			algorithm, key_size, created_at_key, expires_at_key, public_key_armored,
 			is_default, created_at
 		FROM pgp_keys
-		WHERE account_id = ? AND LOWER(email) = LOWER(?)`, accountID, email,
+		WHERE account_id = ?
+		  AND (LOWER(email) = LOWER(?)
+		       OR instr(',' || emails || ',', ',' || LOWER(?) || ',') > 0)
+		ORDER BY (LOWER(email) = LOWER(?)) DESC, is_default DESC, created_at DESC
+		LIMIT 1`, accountID, email, email, email,
 	).Scan(
-		&key.ID, &key.AccountID, &key.Email, &key.KeyID, &key.Fingerprint, &key.UserID,
+		&key.ID, &key.AccountID, &key.Email, &emails, &key.KeyID, &key.Fingerprint, &key.UserID,
 		&key.Algorithm, &key.KeySize, &createdAtKey, &expiresAtKey,
 		&publicKeyArmored, &key.IsDefault, &key.CreatedAt,
 	)
@@ -179,6 +209,7 @@ func (s *Store) GetKeyByEmail(accountID, email string) (*Key, string, error) {
 		return nil, "", err
 	}
 
+	key.Emails = splitEmails(emails)
 	if createdAtKey.Valid {
 		key.CreatedAtKey = &createdAtKey.Time
 	}
@@ -194,16 +225,16 @@ func (s *Store) GetKeyByEmail(accountID, email string) (*Key, string, error) {
 func (s *Store) GetDefaultKey(accountID string) (*Key, string, error) {
 	key := &Key{}
 	var publicKeyArmored string
+	var emails string
 	var createdAtKey, expiresAtKey sql.NullTime
-
 	err := s.db.QueryRow(`
-		SELECT id, account_id, email, key_id, fingerprint, user_id,
+		SELECT id, account_id, email, emails, key_id, fingerprint, user_id,
 			algorithm, key_size, created_at_key, expires_at_key, public_key_armored,
 			is_default, created_at
 		FROM pgp_keys
 		WHERE account_id = ? AND is_default = 1`, accountID,
 	).Scan(
-		&key.ID, &key.AccountID, &key.Email, &key.KeyID, &key.Fingerprint, &key.UserID,
+		&key.ID, &key.AccountID, &key.Email, &emails, &key.KeyID, &key.Fingerprint, &key.UserID,
 		&key.Algorithm, &key.KeySize, &createdAtKey, &expiresAtKey,
 		&publicKeyArmored, &key.IsDefault, &key.CreatedAt,
 	)
@@ -211,6 +242,7 @@ func (s *Store) GetDefaultKey(accountID string) (*Key, string, error) {
 		return nil, "", err
 	}
 
+	key.Emails = splitEmails(emails)
 	if createdAtKey.Valid {
 		key.CreatedAtKey = &createdAtKey.Time
 	}
