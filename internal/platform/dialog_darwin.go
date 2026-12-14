@@ -37,11 +37,10 @@ func showDialog(icon DialogIcon, title, text string, block bool) {
 		_ = cmd.Run()
 		return
 	}
-	if err := cmd.Start(); err != nil {
+	if err := StartAndReap(cmd); err != nil {
 		fmt.Fprintf(os.Stderr, "[%s] %s\n", title, text)
 		return
 	}
-	go func() { _ = cmd.Wait() }()
 }
 
 // showDialogWithLink renders a two-button AppleScript "display dialog"
@@ -72,6 +71,6 @@ func showDialogWithLink(icon DialogIcon, title, text, actionLabel, actionURL str
 		return
 	}
 	if strings.Contains(string(out), "button returned:"+actionLabel) {
-		_ = exec.Command("open", actionURL).Start()
+		_ = StartAndReap(exec.Command("open", actionURL))
 	}
 }

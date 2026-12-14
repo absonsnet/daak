@@ -10,6 +10,7 @@ import (
 	"github.com/absonsnet/daak/internal/folder"
 	"github.com/absonsnet/daak/internal/ipc"
 	"github.com/absonsnet/daak/internal/logging"
+	"github.com/absonsnet/daak/internal/platform"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -331,7 +332,7 @@ func (a *App) OpenComposerWindow(accountID, mode, messageID, draftID, mailtoURL 
 	}
 
 	// Start the process
-	if err := cmd.Start(); err != nil {
+	if err := platform.StartAndReap(cmd); err != nil {
 		return nil // Can't start process - skip
 	}
 
@@ -393,7 +394,7 @@ func (a *App) OpenViewerWindow(accountID, folderID, threadID string) error {
 		return nil // Can't create stdin pipe - skip
 	}
 
-	if err := cmd.Start(); err != nil {
+	if err := platform.StartAndReap(cmd); err != nil {
 		return nil // Can't start process - skip
 	}
 
