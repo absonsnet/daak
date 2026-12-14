@@ -7,6 +7,7 @@ const APP_TO_DICT: Record<string, string> = {
   en: 'en',
   cs: 'cs',
   de: 'de',
+  es: 'es',
   fr: 'fr',
   it: 'it',
   nb: 'nb',
@@ -14,7 +15,7 @@ const APP_TO_DICT: Record<string, string> = {
 }
 
 // Dictionaries bundled as static assets under /spellcheck/<key>.{aff,dic}.
-export const SPELLCHECK_DICTS = ['en', 'en-gb', 'cs', 'de', 'fr', 'it', 'nb', 'nl', 'tr'] as const
+export const SPELLCHECK_DICTS = ['en', 'en-gb', 'cs', 'de', 'es', 'fr', 'it', 'nb', 'nl', 'tr'] as const
 
 // Display-name overrides for dictionaries that don't map 1:1 to an app
 // locale (the settings list otherwise names dicts via supportedLocales).

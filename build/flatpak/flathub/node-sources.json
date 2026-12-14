@@ -1688,6 +1688,13 @@
     },
     {
         "type": "file",
+        "url": "https://registry.npmjs.org/dictionary-es/-/dictionary-es-4.0.0.tgz",
+        "sha512": "f09dc861d6876269288f1aa107e0e7790a5e93a37fb373306d59376cf3464124c14f993126d99bba24f42d20cfd0097a2bd55ebe8d6c8eca46f0018ff58bf18b",
+        "dest-filename": "c861d6876269288f1aa107e0e7790a5e93a37fb373306d59376cf3464124c14f993126d99bba24f42d20cfd0097a2bd55ebe8d6c8eca46f0018ff58bf18b",
+        "dest": "flatpak-node/npm-cache/_cacache/content-v2/sha512/f0/9d"
+    },
+    {
+        "type": "file",
         "url": "https://registry.npmjs.org/dictionary-fr/-/dictionary-fr-3.0.0.tgz",
         "sha512": "7e10d15f5711c873c0ebd18983c4785e035881242f6cd1e3de4af952abc41b5392e6926a1fa3f719b3bbc294c2c2faf928c434371188b17a6cf4fe4dc9745512",
         "dest-filename": "d15f5711c873c0ebd18983c4785e035881242f6cd1e3de4af952abc41b5392e6926a1fa3f719b3bbc294c2c2faf928c434371188b17a6cf4fe4dc9745512",
@@ -4916,6 +4923,12 @@
         "contents": "a8393dccca85b5db5138188d309f98cafe1599ab\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/dictionary-en-gb/-/dictionary-en-gb-3.0.0.tgz\",\"integrity\": \"sha512-gU/dwC9xGYPh/0CCcmGNXO8OwSgOySAqevcSXxADCsgUD+tr6OJ52u7XaC7No7dNssvdUSfVjkzcqLrRZq3kPA==\",\"time\": 0,\"size\": 0,\"metadata\": {\"url\": \"https://registry.npmjs.org/dictionary-en-gb/-/dictionary-en-gb-3.0.0.tgz\",\"reqHeaders\": {},\"resHeaders\": {}}}",
         "dest-filename": "0bc787f7f18083a3400b3c987b1be0b531502755a41655f2cf5791c22517",
         "dest": "flatpak-node/npm-cache/_cacache/index-v5/2e/b1"
+    },
+    {
+        "type": "inline",
+        "contents": "d3e20dde83188358d3b86fed9da877a6ae83ac39\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/dictionary-es/-/dictionary-es-4.0.0.tgz\",\"integrity\": \"sha512-8J3IYdaHYmkojxqhB+DneQpek6N/s3MwbVk3bPNGQSTBT5kxJtmbuiT0LSDP0Al6K9Vevo1sjspG8AGP9Yvxiw==\",\"time\": 0,\"size\": 0,\"metadata\": {\"url\": \"https://registry.npmjs.org/dictionary-es/-/dictionary-es-4.0.0.tgz\",\"reqHeaders\": {},\"resHeaders\": {}}}",
+        "dest-filename": "94d66eb99bd1161b1d43b83b20131ddf3456024f596b3c9a9fe5d35ef3ea",
+        "dest": "flatpak-node/npm-cache/_cacache/index-v5/d6/36"
     },
     {
         "type": "inline",
