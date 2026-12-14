@@ -24,7 +24,16 @@ func NewStore(db *sql.DB, log zerolog.Logger) *Store {
 	}
 }
 
-// SaveKey stores a user's PGP key
+// SaveKey stores a user's PGP key.
+//
+// Re-importing a key whose fingerprint is already stored updates the
+// existing row instead of inserting a second one. In that case key.ID is
+// replaced with the existing row's ID: callers store the private key
+// under key.ID, so leaving a freshly generated ID in place would orphan
+// the private key under an ID no listing ever returns, and decryption
+// would then fail with "credential not found" even though the key is
+// listed (upstream aerion#360). The stored private key itself is left
+// untouched here; the caller overwrites it when the import carries one.
 func (s *Store) SaveKey(key *Key, publicKeyArmored string) error {
 	if key.ID == "" {
 		key.ID = uuid.New().String()
@@ -37,12 +46,31 @@ func (s *Store) SaveKey(key *Key, publicKeyArmored string) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(fingerprint) DO UPDATE SET
 			account_id = excluded.account_id,
+			email = excluded.email,
+			user_id = excluded.user_id,
+			algorithm = excluded.algorithm,
+			key_size = excluded.key_size,
+			created_at_key = excluded.created_at_key,
+			expires_at_key = excluded.expires_at_key,
+			public_key_armored = excluded.public_key_armored,
 			is_default = excluded.is_default`,
 		key.ID, key.AccountID, key.Email, key.KeyID, key.Fingerprint, key.UserID,
 		key.Algorithm, key.KeySize, key.CreatedAtKey, key.ExpiresAtKey,
 		publicKeyArmored, key.IsDefault, time.Now(),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Adopt the stored row's ID (differs from key.ID after a re-import).
+	var storedID string
+	if err := s.db.QueryRow(
+		"SELECT id FROM pgp_keys WHERE fingerprint = ?", key.Fingerprint,
+	).Scan(&storedID); err != nil {
+		return fmt.Errorf("failed to look up stored PGP key: %w", err)
+	}
+	key.ID = storedID
+	return nil
 }
 
 // GetKey retrieves a key by ID
