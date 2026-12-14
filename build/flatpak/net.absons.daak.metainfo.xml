@@ -399,6 +399,18 @@
   </provides>
 
   <releases>
+    <release version="0.8.9" date="2026-12-14">
+      <description>
+        <ul>
+          <li>Fixed zombie processes left behind when opening attachments and links on Linux</li>
+          <li>Fixed the Contacts "All" view paging stopping early and repeating contacts</li>
+          <li>The same PGP key can now be used with multiple accounts</li>
+          <li>Fixed PGP decryption and signing failing after re-importing a key (re-import the secret key once on this build to repair an affected account)</li>
+          <li>Added a Spanish spellcheck dictionary</li>
+          <li>The Flatpak publisher now shows ABSONS Technologies</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.8" date="2026-12-12">
       <description>
         <ul>

@@ -60,12 +60,17 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.8!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.9!</p>
 
-        <p>v0.8.8 is a small fix release:</p>
+        <p>v0.8.9 is a bug-fix release:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>⬇️ Fixed the in-app update download — GitHub redirects release downloads to a host Daak did not allow, so downloading an update from Settings → About always failed; it now downloads the matching build as intended</li>
+          <li>🧹 Fixed zombie processes left behind when opening attachments and links on Linux</li>
+          <li>👥 Fixed the Contacts "All" view paging stopping early and repeating contacts</li>
+          <li>🔑 The same PGP key can now be used with multiple accounts</li>
+          <li>🔓 Fixed PGP decryption and signing failing after re-importing a key — re-import the secret key once on this build to repair an affected account</li>
+          <li>🇪🇸 Added a Spanish spellcheck dictionary</li>
+          <li>🏷️ The Flatpak publisher now shows ABSONS Technologies</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>

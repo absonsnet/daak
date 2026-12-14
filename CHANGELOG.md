@@ -1,5 +1,15 @@
 # CHANGELOG
 
+**v0.8.9 - 14-12-2026**
+---
+
+- Fixed zombie processes left behind when opening attachments and links on Linux
+- Fixed the Contacts "All" view paging stopping early and repeating contacts
+- The same PGP key can now be used with multiple accounts
+- Fixed PGP decryption and signing failing after re-importing a key (re-import the secret key once on this build to repair an affected account)
+- Added a Spanish spellcheck dictionary
+- The Flatpak publisher now shows ABSONS Technologies
+
 **v0.8.8 - 12-12-2026**
 ---
 
