@@ -60,17 +60,13 @@
       </div>
 
       <div class="space-y-4 max-h-[60vh] overflow-y-auto text-sm">
-        <p>🚀 Welcome to {APP_NAME} v0.8.9!</p>
+        <p>🚀 Welcome to {APP_NAME} v0.8.10!</p>
 
-        <p>v0.8.9 is a bug-fix release:</p>
+        <p>v0.8.10 is a bug-fix release:</p>
 
         <ul class="list-disc pl-6 space-y-1">
-          <li>🧹 Fixed zombie processes left behind when opening attachments and links on Linux</li>
-          <li>👥 Fixed the Contacts "All" view paging stopping early and repeating contacts</li>
-          <li>🔑 The same PGP key can now be used with multiple accounts</li>
-          <li>🔓 Fixed PGP decryption and signing failing after re-importing a key — re-import the secret key once on this build to repair an affected account</li>
-          <li>🇪🇸 Added a Spanish spellcheck dictionary</li>
-          <li>🏷️ The Flatpak publisher now shows ABSONS Technologies</li>
+          <li>📦 Fixed Flatpak update downloads vanishing into the sandbox instead of reaching the real Downloads folder</li>
+          <li>⬇️ Updates now download to a temporary location — open the file to install while Daak stays open, and the temporary file is deleted the next time Daak starts</li>
         </ul>
 
         <p>🏷 See the full change log here:</p>

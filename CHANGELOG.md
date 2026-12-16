@@ -1,5 +1,11 @@
 # CHANGELOG
 
+**v0.8.10 - 16-12-2026**
+---
+
+- Fixed Flatpak update downloads vanishing into the sandbox instead of reaching the real Downloads folder
+- Updates now download to a temporary location; open the file to install while Daak stays open, and the temporary file is deleted the next time Daak starts
+
 **v0.8.9 - 14-12-2026**
 ---
 
