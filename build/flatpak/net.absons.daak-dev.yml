@@ -16,6 +16,9 @@ finish-args:
   - --device=dri
   # Sleep/wake detection for sync management
   - --system-talk-name=org.freedesktop.login1
+  # Real Downloads folder: update downloads are written there directly
+  # (without this they land in the sandbox-private home, invisible outside)
+  - --filesystem=xdg-download
 
 modules:
   - name: daak
