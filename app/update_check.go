@@ -273,11 +273,16 @@ func downloadFile(downloadURL, dest string, onProgress func(downloaded, total in
 	if err != nil {
 		return fmt.Errorf("could not save the update to %s: %w", dest, err)
 	}
-	defer out.Close()
 
 	pw := &progressWriter{w: out, total: resp.ContentLength, onProgress: onProgress}
 	if _, err := io.Copy(pw, resp.Body); err != nil {
+		_ = out.Close()
 		return fmt.Errorf("download interrupted: %w", err)
+	}
+	// Close explicitly and surface its error: a failure flushing to disk
+	// (for example a full disk) must not be reported as a good download.
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("could not save the update to %s: %w", dest, err)
 	}
 	if onProgress != nil {
 		onProgress(pw.downloaded, pw.total)
@@ -285,55 +290,223 @@ func downloadFile(downloadURL, dest string, onProgress func(downloaded, total in
 	return nil
 }
 
-// DownloadUpdate downloads the release asset at downloadURL into the user's
-// Downloads folder and returns the saved absolute path. An existing file
-// with the same name is overwritten. Progress is reported to the frontend
-// via the "update:download-progress" event.
+// updateTempDirName is the subfolder of the OS temporary folder that holds
+// a downloaded update until it is installed and cleaned up.
+const updateTempDirName = "daak-update"
+
+// flatpakUpdatePrefix marks a downloaded update in the Downloads folder.
+// A Flatpak sandbox's temporary folder is not visible to the host, so the
+// bundle has to live in the real Downloads folder (granted in the Flatpak
+// manifests); the prefix marks it as Daak's temporary file, distinct from
+// a bundle the user downloaded themselves.
+const flatpakUpdatePrefix = "daak-update-"
+
+// updateTempDir returns the temporary folder for downloaded updates.
+func updateTempDir() string {
+	return filepath.Join(os.TempDir(), updateTempDirName)
+}
+
+// isUpdateAssetName reports whether name looks like a Daak release asset.
+// With allowPart, an in-progress download ("<asset>.part") also matches.
+func isUpdateAssetName(name string, allowPart bool) bool {
+	if strings.HasSuffix(name, ".part") {
+		if !allowPart {
+			return false
+		}
+		name = strings.TrimSuffix(name, ".part")
+	}
+	if !strings.HasPrefix(name, "Daak-v") {
+		return false
+	}
+	for _, suffix := range []string{".exe", ".dmg", ".tar.gz", ".flatpak"} {
+		if strings.HasSuffix(name, suffix) && len(name) > len("Daak-v")+len(suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isFlatpakUpdateName reports whether name is a temporary Flatpak update
+// file in Downloads. With allowPart, an in-progress download also matches.
+func isFlatpakUpdateName(name string, allowPart bool) bool {
+	if strings.HasSuffix(name, ".part") && !allowPart {
+		return false
+	}
+	return strings.HasPrefix(name, flatpakUpdatePrefix) && len(name) > len(flatpakUpdatePrefix)
+}
+
+// cleanupStaleUpdateFiles removes temporary update files left by an
+// earlier download. It runs on startup and before a new download, never
+// straight after opening the file: the installer (or Software, for a
+// Flatpak bundle) may still be reading it while Daak stays open, and the
+// Windows setup runs from that path. Removal is narrow (only files Daak
+// itself would have written) and failure-tolerant: a file still locked by
+// a running installer is left for the next launch, and a missing folder
+// is fine.
+func cleanupStaleUpdateFiles() {
+	cleanupUpdateDir(updateTempDir(), func(name string) bool {
+		return isUpdateAssetName(name, true)
+	})
+	if platform.IsFlatpak() {
+		if downloadsDir := platform.DownloadsDir(); downloadsDir != "" {
+			cleanupUpdateDir(downloadsDir, func(name string) bool {
+				return isFlatpakUpdateName(name, true)
+			})
+		}
+	}
+}
+
+// cleanupUpdateDir removes the regular files directly in dir whose names
+// match, ignoring every error.
+func cleanupUpdateDir(dir string, match func(name string) bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !match(entry.Name()) {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, entry.Name()))
+	}
+}
+
+// DownloadUpdate downloads the release asset at downloadURL to a temporary
+// location and returns the saved absolute path: a "daak-update" subfolder
+// of the OS temporary folder, keeping the asset file name so the installer
+// or disk image is recognised as usual. A Flatpak install instead uses the
+// real Downloads folder with a "daak-update-" prefix, because the sandbox
+// temporary folder is not visible to the host application that installs
+// the bundle; the extension is preserved so Software recognises it.
+//
+// The download lands in "<dest>.part" first and is renamed to dest only
+// once it has arrived complete, so a failed or partial download leaves
+// nothing that Open file would install. An existing file with the same
+// name is overwritten. Progress is reported to the frontend via the
+// "update:download-progress" event.
 func (a *App) DownloadUpdate(downloadURL string) (string, error) {
 	parsed, err := url.Parse(downloadURL)
 	if err != nil {
 		return "", fmt.Errorf("invalid download URL: %w", err)
 	}
 	filename := filepath.Base(parsed.Path)
-	if filename == "" || filename == "." || filename == "/" {
+	if filename == "" || filename == "." || filename == ".." || filename == "/" || filename == `\` {
 		return "", fmt.Errorf("could not work out a file name from the download URL")
 	}
-
-	downloadsDir := platform.DownloadsDir()
-	if downloadsDir == "" {
-		return "", fmt.Errorf("could not determine the Downloads folder")
-	}
-	if err := os.MkdirAll(downloadsDir, 0o755); err != nil {
-		return "", fmt.Errorf("could not access the Downloads folder: %w", err)
+	// Validate the host before any cleanup, so a rejected download never
+	// deletes an update downloaded earlier. downloadFile checks again,
+	// including every redirect hop.
+	if !updateDownloadHosts[parsed.Host] {
+		return "", fmt.Errorf("download host %q is not allowed", parsed.Host)
 	}
 
-	dest := filepath.Join(downloadsDir, filename)
-	if err := downloadFile(downloadURL, dest, a.emitDownloadProgress); err != nil {
+	var destDir, destName string
+	if platform.IsFlatpak() {
+		destDir = platform.DownloadsDir()
+		if destDir == "" {
+			return "", fmt.Errorf("could not determine the Downloads folder")
+		}
+		destName = flatpakUpdatePrefix + filename
+	} else {
+		destDir = updateTempDir()
+		destName = filename
+	}
+
+	// Clear temporary files from an earlier download (including an older
+	// copy of this asset, which also keeps the rename below working on
+	// Windows, where renaming over an existing file fails).
+	cleanupStaleUpdateFiles()
+
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return "", fmt.Errorf("could not access the temporary folder: %w", err)
+	}
+
+	dest := filepath.Join(destDir, destName)
+	part := dest + ".part"
+	if err := downloadFile(downloadURL, part, a.emitDownloadProgress); err != nil {
+		_ = os.Remove(part)
 		return "", err
+	}
+	// Best effort: cleanup above normally removed any previous copy, but
+	// a file name outside the cleanup pattern could still be in the way.
+	_ = os.Remove(dest)
+	if err := os.Rename(part, dest); err != nil {
+		_ = os.Remove(part)
+		return "", fmt.Errorf("could not save the update to %s: %w", dest, err)
 	}
 	return dest, nil
 }
 
-// OpenDownloadedFile opens a downloaded update file with the system default
-// application (which runs the installer on Windows/macOS, or opens the
-// archive on Linux). The path must be inside the Downloads folder; the
-// installer itself is never executed by Daak.
-func (a *App) OpenDownloadedFile(path string) error {
-	downloadsDir := platform.DownloadsDir()
-	if downloadsDir == "" {
-		return fmt.Errorf("could not determine the Downloads folder")
+// resolvePath returns path with symlinks resolved (the macOS temporary
+// folder is itself a symlink), falling back to the cleaned absolute path
+// when resolution fails, for example because the folder does not exist.
+func resolvePath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return filepath.Clean(resolved)
 	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return filepath.Clean(abs)
+}
 
+// validateDownloadedUpdatePath checks that path is a temporary update file
+// Daak itself downloaded: a regular file directly in the temporary update
+// folder with a release-asset name, or, for a Flatpak install, a regular
+// file directly in Downloads with the temporary prefix. Everything else
+// is rejected, including in-progress ".part" files, folders, and paths
+// that traverse out of those folders. It returns the resolved path to open.
+func validateDownloadedUpdatePath(path string) (string, error) {
+	reject := func() (string, error) {
+		return "", fmt.Errorf("path %q is not a downloaded Daak update file", path)
+	}
+	if path == "" {
+		return reject()
+	}
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return fmt.Errorf("invalid path: %w", err)
+		return reject()
 	}
 	absPath = filepath.Clean(absPath)
 
-	cleanDownloads := filepath.Clean(downloadsDir)
-	if absPath != cleanDownloads && !strings.HasPrefix(absPath, cleanDownloads+string(filepath.Separator)) {
-		return fmt.Errorf("path %q is outside the Downloads folder", path)
+	info, err := os.Stat(absPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return reject()
+	}
+	name := filepath.Base(absPath)
+	if strings.HasSuffix(name, ".part") {
+		return reject()
 	}
 
-	return a.openFile(absPath)
+	resolvedFile := resolvePath(absPath)
+	// The file name must match the location it sits in, and the file must
+	// sit directly in that folder (no subfolders, no traversal out).
+	if isUpdateAssetName(name, false) && filepath.Dir(resolvedFile) == resolvePath(updateTempDir()) {
+		return resolvedFile, nil
+	}
+	if platform.IsFlatpak() && isFlatpakUpdateName(name, false) {
+		if downloadsDir := platform.DownloadsDir(); downloadsDir != "" &&
+			filepath.Dir(resolvedFile) == resolvePath(downloadsDir) {
+			return resolvedFile, nil
+		}
+	}
+	return reject()
+}
+
+// OpenDownloadedFile opens a downloaded update file with the system default
+// application, which installs it (the Windows setup, the macOS disk image,
+// Software for a Flatpak bundle, or the archive on Linux) while Daak stays
+// open; on Windows the installer asks the running Daak to quit when it
+// needs to. The installer itself is never executed by Daak, and the
+// temporary file is not deleted here, because the installer may still be
+// reading it: cleanupStaleUpdateFiles removes it on the next startup or
+// before the next download. The path must be a temporary update file Daak
+// downloaded (see validateDownloadedUpdatePath).
+func (a *App) OpenDownloadedFile(path string) error {
+	resolved, err := validateDownloadedUpdatePath(path)
+	if err != nil {
+		return err
+	}
+	return a.openFile(resolved)
 }
