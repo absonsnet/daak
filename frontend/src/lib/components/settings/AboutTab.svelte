@@ -247,6 +247,9 @@
         <p class="text-sm text-muted-foreground break-all">
           {$_('settingsAbout.downloadedTo', { values: { path: downloadedPath } })}
         </p>
+        <p class="text-sm text-muted-foreground">
+          {$_('settingsAbout.updateInstallNote')}
+        </p>
         <Button size="sm" onclick={openDownloadedFile} disabled={openingFile}>
           {#if openingFile}
             <Icon icon="mdi:loading" class="w-4 h-4 animate-spin" />

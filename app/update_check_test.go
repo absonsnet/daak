@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -362,9 +363,45 @@ func TestDownloadFile_RedirectToDisallowedHost(t *testing.T) {
 	}
 }
 
-func TestDownloadUpdate_SavesToDownloads(t *testing.T) {
-	home := t.TempDir()
+// setUpdateTestEnv points HOME and TMPDIR at fresh folders and clears
+// FLATPAK_ID, returning the home and temporary folders. The folders are
+// created before TMPDIR is set so they are not nested inside each other.
+func setUpdateTestEnv(t *testing.T) (home, tmp string) {
+	t.Helper()
+	home = t.TempDir()
+	tmp = t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("FLATPAK_ID", "")
+	return home, tmp
+}
+
+func writeTestFile(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertExists(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("expected %s to exist: %v", path, err)
+	}
+}
+
+func assertNotExists(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("expected %s not to exist (stat error: %v)", path, err)
+	}
+}
+
+func TestDownloadUpdate_SavesToTemporaryLocation(t *testing.T) {
+	home, tmp := setUpdateTestEnv(t)
 	downloads := filepath.Join(home, "Downloads")
 
 	body := "fake release bytes"
@@ -380,7 +417,7 @@ func TestDownloadUpdate_SavesToDownloads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DownloadUpdate() error: %v", err)
 	}
-	want := filepath.Join(downloads, "Daak-v0.8.6-linux-amd64.tar.gz")
+	want := filepath.Join(tmp, "daak-update", "Daak-v0.8.6-linux-amd64.tar.gz")
 	if saved != want {
 		t.Errorf("DownloadUpdate() = %q, want %q", saved, want)
 	}
@@ -391,8 +428,12 @@ func TestDownloadUpdate_SavesToDownloads(t *testing.T) {
 	if string(got) != body {
 		t.Errorf("saved file holds %q, want %q", got, body)
 	}
+	// Nothing lands in Downloads, and no in-progress file is left behind.
+	assertNotExists(t, downloads)
+	assertNotExists(t, saved+".part")
 
 	// A second download overwrites the same file.
+	body = "newer fake release bytes"
 	saved2, err := app.DownloadUpdate(server.URL + "/Daak-v0.8.6-linux-amd64.tar.gz")
 	if err != nil {
 		t.Fatalf("second DownloadUpdate() error: %v", err)
@@ -400,44 +441,278 @@ func TestDownloadUpdate_SavesToDownloads(t *testing.T) {
 	if saved2 != want {
 		t.Errorf("second DownloadUpdate() = %q, want %q", saved2, want)
 	}
+	got, err = os.ReadFile(saved2)
+	if err != nil {
+		t.Fatalf("os.ReadFile(saved2) error: %v", err)
+	}
+	if string(got) != body {
+		t.Errorf("overwritten file holds %q, want %q", got, body)
+	}
+	assertNotExists(t, saved2+".part")
 
-	// A host outside the allow-list is rejected and nothing is written.
+	// A host outside the allow-list is rejected before any cleanup, so
+	// the update downloaded above is still there.
 	if _, err := app.DownloadUpdate("https://evil.example.com/Daak-v0.8.6-linux-amd64.tar.gz"); err == nil {
 		t.Error("DownloadUpdate() = nil error for a non-allow-listed host, want an error")
 	}
-	if _, err := os.Stat(filepath.Join(downloads, "Daak-v0.8.6-linux-amd64.tar.gz")); err != nil {
-		t.Errorf("expected the downloaded file to still exist: %v", err)
-	}
+	assertExists(t, want)
 
-	// A URL with no usable file name is rejected before any download.
+	// A URL with no usable file name is rejected before any download,
+	// and likewise leaves the downloaded update in place.
 	if _, err := app.DownloadUpdate("https://github.com/"); err == nil {
 		t.Error("DownloadUpdate() = nil error for a URL with no file name, want an error")
 	}
+	assertExists(t, want)
 }
 
-func TestOpenDownloadedFile_OutsideDownloads(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "Downloads"), 0o755); err != nil {
+func TestDownloadUpdate_FlatpakSavesToDownloadsWithPrefix(t *testing.T) {
+	home, tmp := setUpdateTestEnv(t)
+	t.Setenv("FLATPAK_ID", "net.absons.daak")
+
+	body := "fake flatpak bundle bytes"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	allowTestHost(t, server.URL)
+
+	app := &App{}
+	saved, err := app.DownloadUpdate(server.URL + "/Daak-v0.8.6-x86_64.flatpak")
+	if err != nil {
+		t.Fatalf("DownloadUpdate() error: %v", err)
+	}
+	// The sandbox temporary folder is not host-visible, so the bundle goes
+	// to the real Downloads folder with a temporary prefix, extension kept.
+	want := filepath.Join(home, "Downloads", "daak-update-Daak-v0.8.6-x86_64.flatpak")
+	if saved != want {
+		t.Errorf("DownloadUpdate() = %q, want %q", saved, want)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatalf("os.ReadFile(saved) error: %v", err)
+	}
+	if string(got) != body {
+		t.Errorf("saved file holds %q, want %q", got, body)
+	}
+	assertNotExists(t, saved+".part")
+	assertNotExists(t, filepath.Join(tmp, "daak-update"))
+}
+
+func TestDownloadUpdate_PartialDownloadLeavesNothing(t *testing.T) {
+	_, tmp := setUpdateTestEnv(t)
+
+	// The server declares more bytes than it sends, then closes.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("ResponseWriter does not hijack")
+			return
+		}
+		conn, buf, err := hijacker.Hijack()
+		if err != nil {
+			t.Errorf("Hijack() error: %v", err)
+			return
+		}
+		defer conn.Close()
+		_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort")
+		_ = buf.Flush()
+	}))
+	t.Cleanup(server.Close)
+	allowTestHost(t, server.URL)
+
+	app := &App{}
+	if _, err := app.DownloadUpdate(server.URL + "/Daak-v0.8.6-linux-amd64.tar.gz"); err == nil {
+		t.Fatal("DownloadUpdate() = nil error for a truncated download, want an error")
+	}
+	dest := filepath.Join(tmp, "daak-update", "Daak-v0.8.6-linux-amd64.tar.gz")
+	assertNotExists(t, dest)
+	assertNotExists(t, dest+".part")
+}
+
+func TestCleanupStaleUpdateFiles(t *testing.T) {
+	home, tmp := setUpdateTestEnv(t)
+	t.Setenv("FLATPAK_ID", "net.absons.daak")
+	tempUpdate := filepath.Join(tmp, "daak-update")
+	downloads := filepath.Join(home, "Downloads")
+
+	// Stale temporary files Daak itself would have written.
+	writeTestFile(t, filepath.Join(tempUpdate, "Daak-v0.8.6-windows-setup-x64.exe"), "x")
+	writeTestFile(t, filepath.Join(tempUpdate, "Daak-v0.8.7-linux-amd64.tar.gz.part"), "x")
+	writeTestFile(t, filepath.Join(downloads, "daak-update-Daak-v0.8.6-x86_64.flatpak"), "x")
+	writeTestFile(t, filepath.Join(downloads, "daak-update-Daak-v0.8.7-x86_64.flatpak.part"), "x")
+	// Everything else must be left alone, including an unprefixed bundle
+	// the user may have downloaded themselves, and folders whose names
+	// happen to match.
+	writeTestFile(t, filepath.Join(tempUpdate, "keep.txt"), "x")
+	writeTestFile(t, filepath.Join(downloads, "Daak-v0.8.6-x86_64.flatpak"), "x")
+	writeTestFile(t, filepath.Join(downloads, "other.txt"), "x")
+	if err := os.MkdirAll(filepath.Join(tempUpdate, "Daak-v0.8.6-x86_64.flatpak"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(home, "secret.txt")
-	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Join(downloads, "daak-update-folder"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	app := &App{}
-	if err := app.OpenDownloadedFile(outside); err == nil {
-		t.Error("OpenDownloadedFile() = nil error for a path outside Downloads, want an error")
+	cleanupStaleUpdateFiles()
+
+	assertNotExists(t, filepath.Join(tempUpdate, "Daak-v0.8.6-windows-setup-x64.exe"))
+	assertNotExists(t, filepath.Join(tempUpdate, "Daak-v0.8.7-linux-amd64.tar.gz.part"))
+	assertNotExists(t, filepath.Join(downloads, "daak-update-Daak-v0.8.6-x86_64.flatpak"))
+	assertNotExists(t, filepath.Join(downloads, "daak-update-Daak-v0.8.7-x86_64.flatpak.part"))
+	assertExists(t, filepath.Join(tempUpdate, "keep.txt"))
+	assertExists(t, filepath.Join(tempUpdate, "Daak-v0.8.6-x86_64.flatpak"))
+	assertExists(t, filepath.Join(downloads, "Daak-v0.8.6-x86_64.flatpak"))
+	assertExists(t, filepath.Join(downloads, "other.txt"))
+	assertExists(t, filepath.Join(downloads, "daak-update-folder"))
+}
+
+func TestCleanupStaleUpdateFiles_NonFlatpakLeavesDownloads(t *testing.T) {
+	home, tmp := setUpdateTestEnv(t)
+	tempUpdate := filepath.Join(tmp, "daak-update")
+	downloads := filepath.Join(home, "Downloads")
+
+	writeTestFile(t, filepath.Join(tempUpdate, "Daak-v0.8.6-linux-amd64.tar.gz"), "x")
+	writeTestFile(t, filepath.Join(downloads, "daak-update-Daak-v0.8.6-x86_64.flatpak"), "x")
+
+	cleanupStaleUpdateFiles()
+
+	assertNotExists(t, filepath.Join(tempUpdate, "Daak-v0.8.6-linux-amd64.tar.gz"))
+	// Outside Flatpak, Downloads is never touched.
+	assertExists(t, filepath.Join(downloads, "daak-update-Daak-v0.8.6-x86_64.flatpak"))
+}
+
+func TestCleanupStaleUpdateFiles_MissingFolders(t *testing.T) {
+	setUpdateTestEnv(t)
+	t.Setenv("FLATPAK_ID", "net.absons.daak")
+	// Neither the temporary update folder nor Downloads exists: cleanup
+	// must simply do nothing.
+	cleanupStaleUpdateFiles()
+}
+
+func TestCleanupStaleUpdateFiles_UndeletableFileTolerated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("read-only folder permissions do not block deletion on Windows")
 	}
-	// A path inside Downloads passes validation and reaches openFile (which
-	// runs xdg-open here; a missing handler is an openFile error, not a
-	// validation error, so any error must not mention the Downloads folder).
-	inside := filepath.Join(home, "Downloads", "Daak-v0.8.6-linux-amd64.tar.gz")
-	if err := os.WriteFile(inside, []byte("x"), 0o644); err != nil {
+	_, tmp := setUpdateTestEnv(t)
+	tempUpdate := filepath.Join(tmp, "daak-update")
+	stale := filepath.Join(tempUpdate, "Daak-v0.8.6-linux-amd64.tar.gz")
+	writeTestFile(t, stale, "x")
+	if err := os.Chmod(tempUpdate, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.OpenDownloadedFile(inside); err != nil && strings.Contains(err.Error(), "outside the Downloads folder") {
-		t.Errorf("OpenDownloadedFile() rejected an in-Downloads path: %v", err)
+	t.Cleanup(func() { _ = os.Chmod(tempUpdate, 0o700) })
+
+	// A privileged test process can delete from a read-only folder
+	// anyway; probe for that so the existence check below stays honest.
+	probe := filepath.Join(tempUpdate, "probe.txt")
+	canDelete := false
+	if err := os.WriteFile(probe, []byte("x"), 0o644); err == nil {
+		canDelete = true
+		_ = os.Remove(probe)
+	}
+
+	// Must not panic or otherwise fail startup; the file is retried on
+	// the next launch.
+	cleanupStaleUpdateFiles()
+	if !canDelete {
+		assertExists(t, stale)
+	}
+}
+
+func TestOpenDownloadedFile_Validation(t *testing.T) {
+	home, tmp := setUpdateTestEnv(t)
+	tempUpdate := filepath.Join(tmp, "daak-update")
+	downloads := filepath.Join(home, "Downloads")
+	asset := "Daak-v0.8.6-linux-amd64.tar.gz"
+
+	insideTemp := filepath.Join(tempUpdate, asset)
+	writeTestFile(t, insideTemp, "x")
+	flatpakTemp := filepath.Join(downloads, "daak-update-Daak-v0.8.6-x86_64.flatpak")
+	writeTestFile(t, flatpakTemp, "x")
+
+	app := &App{}
+	const validationError = "is not a downloaded Daak update file"
+
+	// A path in the temporary update folder passes validation and reaches
+	// openFile (which runs xdg-open here; a missing handler is an
+	// openFile error, not a validation error).
+	if _, err := validateDownloadedUpdatePath(insideTemp); err != nil {
+		t.Errorf("validateDownloadedUpdatePath(insideTemp) error: %v", err)
+	}
+	if err := app.OpenDownloadedFile(insideTemp); err != nil && strings.Contains(err.Error(), validationError) {
+		t.Errorf("OpenDownloadedFile() rejected a temporary update path: %v", err)
+	}
+
+	// The same file reached through a symlinked temporary folder (the
+	// macOS shape) also passes.
+	link := filepath.Join(home, "tmp-link")
+	if err := os.Symlink(tmp, link); err == nil {
+		viaLink := filepath.Join(link, "daak-update", asset)
+		if _, err := validateDownloadedUpdatePath(viaLink); err != nil {
+			t.Errorf("validateDownloadedUpdatePath(viaLink) error: %v", err)
+		}
+	}
+
+	rejected := map[string]string{}
+	// Outside the temporary folders altogether.
+	outside := filepath.Join(home, "secret.txt")
+	writeTestFile(t, outside, "x")
+	rejected["outside"] = outside
+	// An unprefixed asset in Downloads may be the user's own download.
+	unprefixed := filepath.Join(downloads, "Daak-v0.8.6-x86_64.flatpak")
+	writeTestFile(t, unprefixed, "x")
+	rejected["unprefixed in Downloads"] = unprefixed
+	// Outside Flatpak, even a prefixed file in Downloads is not accepted.
+	rejected["prefixed in Downloads, not Flatpak"] = flatpakTemp
+	// An in-progress download must never be opened.
+	part := insideTemp + ".part"
+	writeTestFile(t, part, "x")
+	rejected["part file"] = part
+	// A non-asset name in the temporary folder.
+	keep := filepath.Join(tempUpdate, "keep.txt")
+	writeTestFile(t, keep, "x")
+	rejected["non-asset in temporary folder"] = keep
+	// A subfolder of the temporary folder, and a folder with an asset name.
+	nested := filepath.Join(tempUpdate, "sub", asset)
+	writeTestFile(t, nested, "x")
+	rejected["nested in temporary folder"] = nested
+	assetFolder := filepath.Join(tempUpdate, "Daak-v0.8.7-linux-amd64.tar.gz")
+	if err := os.MkdirAll(assetFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rejected["folder with asset name"] = assetFolder
+	// Traversal out of the temporary folder (built by hand, since
+	// filepath.Join would clean the ".." away before the call).
+	traversalTarget := filepath.Join(tmp, asset)
+	writeTestFile(t, traversalTarget, "x")
+	rejected["traversal"] = tempUpdate + string(filepath.Separator) + ".." + string(filepath.Separator) + asset
+	// A file that does not exist.
+	rejected["missing"] = filepath.Join(tempUpdate, "Daak-v9.9.9-linux-amd64.tar.gz")
+
+	for name, path := range rejected {
+		if err := app.OpenDownloadedFile(path); err == nil || !strings.Contains(err.Error(), validationError) {
+			t.Errorf("OpenDownloadedFile(%s) error = %v, want a validation error", name, err)
+		}
+	}
+
+	// For a Flatpak install, the prefixed bundle in Downloads passes
+	// validation and reaches openFile (the portal here; an unavailable
+	// portal is an openFile error, not a validation error), while the
+	// unprefixed bundle is still rejected.
+	t.Setenv("FLATPAK_ID", "net.absons.daak")
+	if _, err := validateDownloadedUpdatePath(flatpakTemp); err != nil {
+		t.Errorf("validateDownloadedUpdatePath(flatpakTemp) error: %v", err)
+	}
+	if err := app.OpenDownloadedFile(flatpakTemp); err != nil && strings.Contains(err.Error(), validationError) {
+		t.Errorf("OpenDownloadedFile() rejected a Flatpak temporary path: %v", err)
+	}
+	if err := app.OpenDownloadedFile(unprefixed); err == nil || !strings.Contains(err.Error(), validationError) {
+		t.Errorf("OpenDownloadedFile(unprefixed, Flatpak) error = %v, want a validation error", err)
+	}
+	flatpakPart := flatpakTemp + ".part"
+	writeTestFile(t, flatpakPart, "x")
+	if err := app.OpenDownloadedFile(flatpakPart); err == nil || !strings.Contains(err.Error(), validationError) {
+		t.Errorf("OpenDownloadedFile(flatpak part) error = %v, want a validation error", err)
 	}
 }

@@ -599,6 +599,13 @@ func (a *App) Startup(ctx context.Context) {
 	// or uninstall, even in background mode. No-op outside Windows.
 	platform.StartQuitEventWatcher(a.QuitApp)
 
+	// Remove the temporary file of an update downloaded in an earlier
+	// session. It is deliberately not deleted when the user opens it to
+	// install, because the installer may still be reading it while Daak
+	// stays open; by the next startup it is safe to remove. A file still
+	// locked by a running installer is left for the launch after.
+	cleanupStaleUpdateFiles()
+
 	// Single-instance activation is registered in runMainMode, before
 	// wails.Run (see HandleSingleInstanceCommand) — the lock accepts from
 	// the moment TryLock succeeds, so registering here was too late: a
