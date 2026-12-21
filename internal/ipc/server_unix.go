@@ -4,11 +4,14 @@ package ipc
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
-	"path/filepath"
 	"syscall"
+
+	"github.com/absonsnet/daak/internal/runtimedir"
 )
 
 // UnixServer implements the Server interface using Unix domain sockets.
@@ -38,8 +41,16 @@ func (s *UnixServer) Start(ctx context.Context) error {
 	}
 	s.socketPath = socketPath
 
-	// Remove existing socket if present
-	os.Remove(socketPath)
+	// Remove a stale socket left by a previous run, but only our
+	// own: a socket file owned by another user was planted, and
+	// removing or binding over it would trust their directory.
+	if err := runtimedir.VerifyPathOwner(socketPath); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("refusing to use IPC socket: %w", err)
+		}
+	} else if err := os.Remove(socketPath); err != nil {
+		return fmt.Errorf("failed to remove stale IPC socket: %w", err)
+	}
 
 	// Set umask before creating socket to avoid TOCTOU race with Chmod
 	oldMask := syscall.Umask(0077)
@@ -66,30 +77,13 @@ func (s *UnixServer) Stop() error {
 	return err
 }
 
-// createSocketPath creates the socket directory and returns the socket path.
+// createSocketPath returns the IPC socket path inside the verified
+// private runtime directory ($XDG_RUNTIME_DIR/daak when available,
+// otherwise a daak-{uid} directory under the temporary directory;
+// see internal/runtimedir). A directory owned by another user is
+// refused, never used.
 func (s *UnixServer) createSocketPath() (string, error) {
-	// Use /tmp/daak-{uid}/ directory
-	uid := os.Getuid()
-	socketDir := filepath.Join(os.TempDir(), fmt.Sprintf("daak-%d", uid))
-
-	// Create directory with restrictive permissions (0700)
-	if err := os.MkdirAll(socketDir, 0700); err != nil {
-		return "", fmt.Errorf("failed to create socket directory: %w", err)
-	}
-
-	// Verify directory permissions
-	info, err := os.Stat(socketDir)
-	if err != nil {
-		return "", fmt.Errorf("failed to stat socket directory: %w", err)
-	}
-
-	if info.Mode().Perm() != 0700 {
-		if err := os.Chmod(socketDir, 0700); err != nil {
-			return "", fmt.Errorf("failed to set directory permissions: %w", err)
-		}
-	}
-
-	return filepath.Join(socketDir, "ipc.sock"), nil
+	return runtimedir.SocketPath("ipc.sock")
 }
 
 // NewServer creates a new platform-appropriate IPC server.
