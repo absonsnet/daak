@@ -489,9 +489,17 @@ func (e *Engine) fetchMessageBodiesBatch(ctx context.Context, client *imapclient
 		e.log.Warn().Err(err).
 			Int("fetched", len(results)).
 			Int("requested", len(uidToMessageID)).
-			Msg("Fetch close error, returning partial results")
-		// Return what we have, don't fail completely
-		// Partial content is better than no content
+			Msg("Fetch close error")
+		if imapPkg.IsConnectionError(err) {
+			// The socket died mid-batch — network drop, or the pool
+			// force-closed under us for system sleep (#509). Report
+			// the failure so the caller discards the connection and
+			// retries, instead of treating the unreturned IDs as
+			// server-refused and charging them body_failed.
+			return results, err
+		}
+		// A tagged server refusal: return what we have, don't fail
+		// completely. Partial content is better than no content.
 	}
 
 	e.log.Debug().
@@ -604,9 +612,16 @@ type fetchedSize struct {
 // fetch that returned nothing at all (audit4 finding 23 — an empty
 // fetch is not proof of a permanently unparseable message). They are
 // deferred like truncated fetches, regardless of the size signal.
-func (e *Engine) markUnresolvedAsFailed(requestedIDs []string, updates []message.BodyUpdate, sizes map[string]fetchedSize, consumedIDs []string, deferredIDs map[string]bool) {
+//
+// Returns the IDs that remain body-fetch candidates after this call —
+// the deferred ones, plus any whose body_failed flag could not be
+// persisted. They still match the candidate query (body_fetched=0,
+// body_failed=0), so the caller must not select them again within the
+// same run or the batch loop re-fetches them for ever (upstream
+// hkdb/aerion#482/#524); they are retried on the next run instead.
+func (e *Engine) markUnresolvedAsFailed(requestedIDs []string, updates []message.BodyUpdate, sizes map[string]fetchedSize, consumedIDs []string, deferredIDs map[string]bool) []string {
 	if len(requestedIDs) == 0 {
-		return
+		return nil
 	}
 	resolved := make(map[string]bool, len(updates))
 	for _, u := range updates {
@@ -621,13 +636,13 @@ func (e *Engine) markUnresolvedAsFailed(requestedIDs []string, updates []message
 		resolved[id] = true
 	}
 	var failedIDs []string
-	var deferredCount int
+	var stillCandidates []string
 	for _, id := range requestedIDs {
 		if resolved[id] {
 			continue
 		}
 		if deferredIDs[id] {
-			deferredCount++
+			stillCandidates = append(stillCandidates, id)
 			continue
 		}
 		// Defer marking when the response looks truncated — retrying next
@@ -635,22 +650,57 @@ func (e *Engine) markUnresolvedAsFailed(requestedIDs []string, updates []message
 		// signal exists (id not in sizes map → zero values → reported=0).
 		s := sizes[id]
 		if !shouldChargeFailure(s.received, s.reported) {
-			deferredCount++
+			stillCandidates = append(stillCandidates, id)
 			continue
 		}
 		failedIDs = append(failedIDs, id)
 	}
-	if deferredCount > 0 {
-		e.log.Info().Int("count", deferredCount).Msg("Deferred marking bodies as parse-failed; FETCH looked truncated, will retry next sync")
+	if len(stillCandidates) > 0 {
+		e.log.Info().Int("count", len(stillCandidates)).Msg("Deferred marking bodies as parse-failed; FETCH looked truncated, will retry next sync")
 	}
 	if len(failedIDs) == 0 {
-		return
+		return stillCandidates
 	}
 	if err := e.messageStore.MarkBodyFailed(failedIDs); err != nil {
 		e.log.Warn().Err(err).Int("count", len(failedIDs)).Msg("Failed to persist body-parse-failed flag")
-		return
+		// The flag never landed, so these still match the candidate
+		// query too — report them with the deferred IDs.
+		return append(stillCandidates, failedIDs...)
 	}
 	e.log.Info().Int("count", len(failedIDs)).Msg("Marked message bodies as parse-failed; excluded from future sync")
+	return stillCandidates
+}
+
+// selectBodyBatch picks the next batch from the candidate list under the
+// hybrid byte+count limits, skipping IDs already attempted in this run
+// (skip). Skipped IDs are passed over, not treated as a full batch, so
+// fetchable candidates behind a run of deferred messages are still
+// reached; an empty result means nothing unattempted remains and the
+// run is done. Kept pure so the selection is unit-testable.
+func selectBodyBatch(candidates []message.MessageWithSize, skip map[string]bool, maxMessages int, maxBytes int64) []string {
+	var batchIDs []string
+	var batchBytes int64
+	for _, msg := range candidates {
+		if skip[msg.ID] {
+			continue
+		}
+		msgSize := int64(msg.Size)
+		if msgSize <= 0 {
+			msgSize = 10 * 1024 // Assume 10KB for messages with unknown size
+		}
+
+		// Check if adding this message would exceed limits
+		wouldExceedBytes := batchBytes+msgSize > maxBytes && len(batchIDs) >= bodyBatchMinMessages
+		wouldExceedCount := len(batchIDs) >= maxMessages
+
+		if wouldExceedBytes || wouldExceedCount {
+			break // Batch is full
+		}
+
+		batchIDs = append(batchIDs, msg.ID)
+		batchBytes += msgSize
+	}
+	return batchIDs
 }
 
 // FetchBodiesInBackground fetches bodies for messages that don't have them yet.
@@ -765,20 +815,37 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 	connectionFailures := 0 // total connection recovery attempts
 	fetched := 0
 	failed := 0
-	noServerUID := make(map[string]bool)
 
-	// noServerUID remembers, for this run only, the message IDs whose UID
-	// lookup came back empty — just-moved messages carrying a placeholder
-	// UID, which have no server UID to fetch under. They are skipped when
-	// building later batches: without this the loop would re-query the
-	// same candidates for ever (they stay body_failed = 0, correctly, so
-	// the candidate query keeps returning them) instead of moving on to
-	// fetchable messages. They resolve via the destination sync, not here.
+	// attemptedThisRun remembers, for this run only, every message ID
+	// already asked of the server (plus IDs with no server UID yet).
+	// Deferred messages — empty fetch, truncated-looking FETCH,
+	// timed-out parse — correctly keep body_failed = 0 so the next sync
+	// retries them, which also means the candidate query keeps
+	// returning them within this run: without this set, one such
+	// message re-fetches in a tight loop for ever (upstream
+	// hkdb/aerion#482/#524). They are skipped when building later
+	// batches and remain candidates for the next run.
+	attemptedThisRun := make(map[string]bool)
+
+	// stillCandidatesThisRun is the subset of attemptedThisRun known to
+	// still match the candidate query (deferred, placeholder-UID, or a
+	// body persist that failed). The candidate query is LIMITed and
+	// newest-first, so a head full of these would hide every fetchable
+	// message behind it; the query limit grows by this count so fresh
+	// candidates are always included.
+	stillCandidatesThisRun := make(map[string]bool)
+	rememberStillCandidates := func(ids []string) {
+		for _, id := range ids {
+			attemptedThisRun[id] = true
+			stillCandidatesThisRun[id] = true
+		}
+	}
 
 	// Note: parse-failure tracking is persisted in messages.body_failed (v39).
-	// Once a fetch returns nothing usable for a message, MarkBodyFailed flags
-	// it and GetMessagesWithoutBodyAndSize excludes it from future queries —
-	// so no in-memory dedup is needed and the cap survives across sessions.
+	// Once a fetch returns nothing usable for a message and the failure is
+	// charged, MarkBodyFailed flags it and GetMessagesWithoutBodyAndSize
+	// excludes it from future queries, across sessions. The in-memory sets
+	// above cover only what body_failed deliberately does not: deferrals.
 
 	// Processing result from goroutine - contains parsed data ready for DB.
 	// requestedIDs is every message the batch asked the server for, so we can
@@ -843,9 +910,12 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 			// if its parsed body is non-empty OR it's encrypted (encrypted
 			// bodies are intentionally empty until decrypted at view time)
 			// OR it has attachments. Everything else — including IDs the
-			// server didn't return — gets flagged. The flag is cleared by
-			// a Force Resync or a later successful body persist.
-			e.markUnresolvedAsFailed(result.requestedIDs, result.bodyUpdates, result.sizes, result.consumedIDs, result.deferredIDs)
+			// server didn't return — gets flagged, unless it was deferred
+			// (empty/truncated/timed-out fetch), in which case it stays a
+			// candidate for the next run and is skipped for the rest of
+			// this one. The flag is cleared by a Force Resync or a later
+			// successful body persist.
+			rememberStillCandidates(e.markUnresolvedAsFailed(result.requestedIDs, result.bodyUpdates, result.sizes, result.consumedIDs, result.deferredIDs))
 
 			// Apply database updates - MUST complete before querying next batch
 			if len(result.bodyUpdates) > 0 {
@@ -853,6 +923,12 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 				if err := e.messageStore.UpdateBodiesBatch(result.bodyUpdates); err != nil {
 					e.log.Warn().Err(err).Msg("Failed to batch update bodies")
 					failed += result.fetchedCount
+					// Nothing was persisted, so these still match the
+					// candidate query: skip them for this run rather
+					// than re-fetching the same batch for ever.
+					for _, u := range result.bodyUpdates {
+						rememberStillCandidates([]string{u.MessageID})
+					}
 				} else {
 					fetched += result.fetchedCount
 					e.log.Debug().Int("fetched", fetched).Int("total", totalWithoutBody).Msg("DB update successful")
@@ -881,8 +957,11 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 		}
 
 		// Step 3: Query candidates and build byte-aware batch
-		// Get more candidates than we'll use to allow for byte-based selection
-		candidates, err := e.messageStore.GetMessagesWithoutBodyAndSize(folderID, bodyBatchQueryLimit, sinceDate)
+		// Get more candidates than we'll use to allow for byte-based
+		// selection. The limit grows by the still-candidate count so
+		// deferred messages at the head of the newest-first list never
+		// hide fetchable messages behind them.
+		candidates, err := e.messageStore.GetMessagesWithoutBodyAndSize(folderID, bodyBatchQueryLimit+len(stillCandidatesThisRun), sinceDate)
 		if err != nil {
 			e.pool.Release(conn)
 			return fmt.Errorf("failed to get messages without body: %w", err)
@@ -921,42 +1000,18 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 			}
 		}
 
-		// Build batch using hybrid byte + count limits
-		var batchIDs []string
-		var batchBytes int64
-
-		for _, msg := range candidates {
-			// Skip messages already found to have no server UID yet in
-			// this run (see noServerUID): re-selecting them would spin
-			// the loop on the same batch for ever.
-			if noServerUID[msg.ID] {
-				continue
-			}
-			msgSize := int64(msg.Size)
-			if msgSize <= 0 {
-				msgSize = 10 * 1024 // Assume 10KB for messages with unknown size
-			}
-
-			// Check if adding this message would exceed limits
-			wouldExceedBytes := batchBytes+msgSize > batchMaxBytes && len(batchIDs) >= bodyBatchMinMessages
-			wouldExceedCount := len(batchIDs) >= batchMaxMessages
-
-			if wouldExceedBytes || wouldExceedCount {
-				break // Batch is full
-			}
-
-			batchIDs = append(batchIDs, msg.ID)
-			batchBytes += msgSize
-		}
+		// Build batch using hybrid byte + count limits, skipping
+		// anything already attempted in this run: re-selecting a
+		// deferred message would spin the loop on it for ever.
+		batchIDs := selectBodyBatch(candidates, attemptedThisRun, batchMaxMessages, batchMaxBytes)
 
 		if len(batchIDs) == 0 {
-			e.log.Warn().Msg("No messages selected for batch")
+			e.log.Info().Int("attempted", len(attemptedThisRun)).Msg("No unattempted candidates left, body sync complete for this run")
 			break
 		}
 
 		e.log.Debug().
 			Int("batchSize", len(batchIDs)).
-			Int64("batchBytes", batchBytes).
 			Msg("Processing batch")
 
 		// Get UIDs for all messages in batch (single DB query)
@@ -984,9 +1039,9 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 		// body_failed and strand it). Remember the skipped IDs for this
 		// run so later batches don't re-select them.
 		requestedIDs, skippedIDs := splitFetchableIDs(batchIDs, uidInfos)
-		for _, id := range skippedIDs {
-			noServerUID[id] = true
-		}
+		// Placeholder-UID messages stay candidates until the destination
+		// sync resolves them; skip them for the rest of this run.
+		rememberStillCandidates(skippedIDs)
 		if len(skippedIDs) > 0 {
 			e.log.Debug().Strs("messageIDs", skippedIDs).Msg("Skipping messages with no server UID yet in this body-fetch run")
 		}
@@ -1049,6 +1104,15 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 		// Reset failure counters on success
 		failedBatches = 0
 
+		// The server has now been asked for these IDs: whatever the
+		// outcome — stored, charged body_failed, or deferred — they are
+		// not asked again in this run. (Fetch errors above return via
+		// continue before this point, so connection recovery still
+		// retries its batch.)
+		for _, id := range requestedIDs {
+			attemptedThisRun[id] = true
+		}
+
 		// If we got no bodies back, persist the failure for every requested
 		// ID so they are excluded from future syncs until a Force Resync
 		// (or a later successful fetch) clears the flag — otherwise the
@@ -1060,7 +1124,7 @@ func (e *Engine) FetchBodiesInBackground(ctx context.Context, accountID, folderI
 			// and gets charged. Pass nil to keep the call sites uniform.
 			// requestedIDs (not batchIDs): placeholder-UID messages were
 			// never asked of the server, so they must not be charged.
-			e.markUnresolvedAsFailed(requestedIDs, nil, nil, nil, nil)
+			rememberStillCandidates(e.markUnresolvedAsFailed(requestedIDs, nil, nil, nil, nil))
 			failed += len(uidToMessageID)
 			continue
 		}

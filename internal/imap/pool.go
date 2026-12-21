@@ -63,19 +63,44 @@ func DefaultPoolConfig() PoolConfig {
 
 // PooledConnection wraps a Client with pool metadata
 type PooledConnection struct {
+	// client is set once when the connection is created and never
+	// reassigned or nilled afterwards. A sync may hold the connection
+	// checked out while the sleep handler closes the whole pool
+	// (upstream hkdb/aerion#509): nil-ing this pointer under it made
+	// Client() hand back nil to callers that dereference immediately,
+	// and the unsynchronised read/write was a data race regardless.
+	// Closing instead flips closed and force-closes the socket, so a
+	// holder's next command fails cleanly with an error.
 	client    *Client
 	accountID string
 	createdAt time.Time
 	lastUsed  time.Time
 	inUse     bool
-	mu        sync.Mutex
+	// closed marks the connection force-closed (Discard, CloseAccount,
+	// CleanupIdle). Guarded by mu, as are inUse and lastUsed.
+	closed bool
+	mu     sync.Mutex
+}
+
+// closeLocked force-closes the connection exactly once and marks it
+// closed. The client pointer is deliberately left in place (see the
+// field comment). Caller must hold pc.mu.
+func (pc *PooledConnection) closeLocked() {
+	if pc.closed {
+		return
+	}
+	pc.closed = true
+	pc.inUse = false
+	if pc.client != nil {
+		pc.client.ForceClose()
+	}
 }
 
 // isHealthyLocked checks health without acquiring lock (caller must hold lock).
 // Sends a NOOP to verify the connection is alive — catches closed sockets
 // that still have non-nil client references (e.g., after server-side disconnect).
 func (pc *PooledConnection) isHealthyLocked() bool {
-	if pc.client == nil || pc.client.client == nil {
+	if pc.closed || pc.client == nil || pc.client.client == nil {
 		return false
 	}
 
@@ -149,8 +174,9 @@ const healthProbeFreshWindow = 10 * time.Second
 // released within healthProbeFreshWindow are trusted without a NOOP; anything
 // older is probed. Caller holds p.mu and conn.mu.
 func (p *Pool) probeIfStaleLocked(conn *PooledConnection, accountID string) bool {
-	// A connection with no client is dead regardless of how fresh it looks.
-	if conn.client == nil || conn.client.client == nil {
+	// A closed connection, or one with no client, is dead regardless of
+	// how fresh it looks.
+	if conn.closed || conn.client == nil || conn.client.client == nil {
 		return false
 	}
 	if time.Since(conn.lastUsed) < healthProbeFreshWindow {
@@ -509,12 +535,11 @@ func (p *Pool) Discard(conn *PooledConnection) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	// Force-close the connection (known dead, skip graceful logout)
+	// Force-close the connection (known dead, skip graceful logout).
+	// The client pointer stays: another goroutine may still hold this
+	// connection checked out and be about to call Client() on it.
 	conn.mu.Lock()
-	if conn.client != nil {
-		conn.client.ForceClose()
-		conn.client = nil
-	}
+	conn.closeLocked()
 	conn.mu.Unlock()
 
 	// Remove from pool
@@ -548,11 +573,12 @@ func (p *Pool) CloseAccount(accountID string) {
 	}
 
 	for _, conn := range conns {
+		// Checked-out connections are closed too (sleep must not leave
+		// stale sockets), but their client pointer is never nilled:
+		// the holder's next command errors cleanly instead of
+		// dereferencing nil.
 		conn.mu.Lock()
-		if conn.client != nil {
-			conn.client.ForceClose()
-			conn.client = nil
-		}
+		conn.closeLocked()
 		conn.mu.Unlock()
 	}
 
@@ -606,9 +632,7 @@ func (p *Pool) CleanupIdle() {
 
 			if idle {
 				conn.mu.Lock()
-				if conn.client != nil {
-					conn.client.ForceClose()
-				}
+				conn.closeLocked()
 				conn.mu.Unlock()
 				cleaned++
 			} else {
@@ -647,7 +671,13 @@ func (p *Pool) StartCleanupRoutine(ctx context.Context) {
 	}()
 }
 
-// Client returns the underlying IMAP client from a pooled connection
+// Client returns the underlying IMAP client from a pooled connection.
+// For a connection the pool created it is never nil, even after the pool
+// was closed under the holder (system sleep): the socket is force-closed,
+// so commands on the returned client fail with an error rather than the
+// caller dereferencing a nil client.
 func (pc *PooledConnection) Client() *Client {
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
 	return pc.client
 }
