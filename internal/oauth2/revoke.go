@@ -80,8 +80,24 @@ func RevokeToken(ctx context.Context, client *http.Client, endpoint, refreshToke
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
+	// Never follow a redirect to a clear-text endpoint: the request
+	// body carries the refresh token and possibly the client secret.
+	// Same policy as every other OAuth endpoint request.
 	if client == nil {
-		client = &http.Client{Timeout: RevocationTimeout}
+		client = &http.Client{Timeout: RevocationTimeout, CheckRedirect: checkOAuthRedirect}
+	} else {
+		clone := *client
+		previous := clone.CheckRedirect
+		clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if err := checkOAuthRedirect(req, via); err != nil {
+				return err
+			}
+			if previous != nil {
+				return previous(req, via)
+			}
+			return nil
+		}
+		client = &clone
 	}
 	resp, err := client.Do(req)
 	if err != nil {

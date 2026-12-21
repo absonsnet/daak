@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,5 +122,24 @@ func TestDiscoverRevocationEndpoint(t *testing.T) {
 	// account's stored one must not be trusted with the refresh token.
 	if got := DiscoverRevocationEndpoint(ctx, srv.URL+"/authorize", "https://other.example.com/token"); got != "" {
 		t.Errorf("DiscoverRevocationEndpoint with mismatched token endpoint = %q, want empty", got)
+	}
+}
+
+// A revocation endpoint must not bounce the refresh token (and client
+// secret) to a clear-text redirect target.
+func TestRevokeToken_RefusesRedirectDowngrade(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://provider.example.com/revoke", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := RevokeToken(ctx, srv.Client(), srv.URL, "refresh-123", "client-1", "secret-1")
+	if err == nil {
+		t.Fatal("RevokeToken followed https->http redirect, want refusal")
+	}
+	if !strings.Contains(err.Error(), "https") {
+		t.Fatalf("error = %v, want it to name the https requirement", err)
 	}
 }
