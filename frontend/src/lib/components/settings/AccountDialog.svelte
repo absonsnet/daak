@@ -94,7 +94,13 @@
   let reauthorizing = $state(false)
   let reauthorizeSuccess = $state(false)
   let errors = $state<Record<string, string>>({})
-  let initialized = $state(false)
+  // Account the form was last initialised for; re-initialise when the
+  // dialog opens for a different account so no state carries across.
+  let initializedFor = $state<string | null>(null)
+  // Bumped on every open-for-edit and every close. Async handlers capture
+  // it and only apply their UI state if the same dialog session is still
+  // showing, so a slow completion cannot land on another account's dialog.
+  let dialogSession = 0
 
   // Post-account-add hook step state. When an account is successfully created
   // and at least one extension has registered a matching account-setup hook
@@ -105,9 +111,19 @@
 
   // Initialize form when editing
   $effect(() => {
-    if (open && editAccount && !initialized) {
-      initialized = true
+    if (open && editAccount && initializedFor !== editAccount.id) {
+      initializedFor = editAccount.id
+      dialogSession++
       activeTab = 'general'
+
+      // Transient state from a previous account/dialog session must not
+      // carry over (e.g. the re-authorisation success card, upstream #526).
+      errors = {}
+      password = ''
+      displayName = ''
+      saving = false
+      reauthorizing = false
+      reauthorizeSuccess = false
 
       // Load account values
       name = editAccount.name
@@ -148,14 +164,22 @@
     }
   })
 
-  // Reset when dialog closes
+  // Reset when dialog closes, so nothing from this account (success card,
+  // in-progress flags, post-add hook step) shows for the next one opened.
   $effect(() => {
     if (!open) {
-      initialized = false
+      dialogSession++
+      initializedFor = null
       errors = {}
       password = ''
       smtpPassword = ''
       allIdentityGroups = []
+      saving = false
+      reauthorizing = false
+      reauthorizeSuccess = false
+      hookAccount = null
+      pendingHooks = []
+      resolvedHooks = new Set()
     }
   })
 
@@ -170,8 +194,11 @@
   })
 
   async function loadDisplayName(accountId: string) {
+    const session = dialogSession
     try {
       const identities = await GetIdentities(accountId)
+      // Ignore a late response if the dialog has moved on to another account.
+      if (session !== dialogSession || editAccount?.id !== accountId) return
       const defaultIdentity = identities?.find((id: any) => id.isDefault) || identities?.[0]
       if (defaultIdentity) {
         displayName = defaultIdentity.name || ''
@@ -182,11 +209,17 @@
   }
 
   async function loadAllIdentityGroups() {
+    const session = dialogSession
     try {
-      allIdentityGroups = (await GetAllAccountIdentities()) || []
+      const groups = (await GetAllAccountIdentities()) || []
+      if (session === dialogSession) {
+        allIdentityGroups = groups
+      }
     } catch (err) {
       console.error('Failed to load identity groups for Reply/Forward-with picker:', err)
-      allIdentityGroups = []
+      if (session === dialogSession) {
+        allIdentityGroups = []
+      }
     }
   }
 
@@ -214,6 +247,7 @@
   async function handleSaveEdit() {
     if (!validate() || !editAccount) return
 
+    const session = dialogSession
     saving = true
     try {
       const config = new account.AccountConfig({
@@ -258,8 +292,12 @@
       })
 
       onSuccess?.(result)
-      open = false
-      onClose?.()
+      // Only close if this session is still showing; the user may have
+      // closed and reopened the dialog for another account meanwhile.
+      if (session === dialogSession) {
+        open = false
+        onClose?.()
+      }
     } catch (err) {
       console.error('Failed to save account:', err)
       addToast({
@@ -269,12 +307,15 @@
           : $_('toast.failedToSaveAccount'),
       })
     } finally {
-      saving = false
+      if (session === dialogSession) {
+        saving = false
+      }
     }
   }
 
   // Handlers for new account wizard (delegated to AccountForm)
   async function handleSubmit(config: account.AccountConfig, oauthCredentials?: OAuthCredentials) {
+    const session = dialogSession
     let result: account.Account
     let provider: string
 
@@ -307,6 +348,11 @@
     // and the user has enabled the relevant extensions, switch the dialog to a
     // hooks step. Otherwise close immediately.
     const hooks = await loadAccountSetupHooks(provider)
+    // The dialog was closed (and possibly reopened) while creating the
+    // account; do not hijack the new session with this one's hook step.
+    if (session !== dialogSession) {
+      return
+    }
     if (hooks.length === 0) {
       open = false
       onClose?.()
@@ -364,12 +410,17 @@
     // Capture account details before async operations (editAccount could become stale)
     const accountId = editAccount.id
     const accountName = editAccount.name
+    const session = dialogSession
 
     reauthorizing = true
     reauthorizeSuccess = false
     try {
       await oauthStore.reauthorize(accountId)
-      reauthorizeSuccess = true
+      // Show the success card only in the dialog session that started the
+      // re-authorisation, never on another account opened afterwards.
+      if (session === dialogSession) {
+        reauthorizeSuccess = true
+      }
       addToast({
         type: 'success',
         message: $_('toast.reauthorized', { values: { name: accountName } }),
@@ -384,14 +435,18 @@
       })
     } catch (err) {
       console.error('Failed to re-authorize:', err)
-      reauthorizeSuccess = false
+      if (session === dialogSession) {
+        reauthorizeSuccess = false
+      }
       addToast({
         type: 'error',
         message: $_('toast.failedToReauthorize'),
         duration: 8000,
       })
     } finally {
-      reauthorizing = false
+      if (session === dialogSession) {
+        reauthorizing = false
+      }
     }
   }
 </script>
