@@ -62,6 +62,8 @@ export function GetCodeChipClickMode():Promise<string>;
 
 export function GetConversation(arg1:string,arg2:string):Promise<message.Conversation>;
 
+export function GetDangerousAttachmentType(arg1:string):Promise<string>;
+
 export function GetInlineAttachments(arg1:string):Promise<Record<string, string>>;
 
 export function GetMarkAsReadDelay():Promise<number>;
@@ -110,7 +112,7 @@ export function MarkAsUnread(arg1:Array<string>):Promise<void>;
 
 export function NotifyStartupComplete():Promise<void>;
 
-export function OpenAttachment(arg1:string):Promise<void>;
+export function OpenAttachment(arg1:string,arg2:boolean):Promise<void>;
 
 export function OpenComposerForAddress(arg1:string):Promise<void>;
 
@@ -118,9 +120,9 @@ export function OpenComposerForDraft(arg1:string):Promise<void>;
 
 export function OpenComposerForReply(arg1:string,arg2:string):Promise<void>;
 
-export function OpenEncryptedAttachment(arg1:string,arg2:string):Promise<void>;
+export function OpenEncryptedAttachment(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
-export function OpenFile(arg1:string):Promise<void>;
+export function OpenFile(arg1:string,arg2:boolean):Promise<void>;
 
 export function OpenFolder(arg1:string):Promise<void>;
 

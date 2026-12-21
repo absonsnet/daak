@@ -642,6 +642,10 @@ export function GetCustomOAuthAccounts() {
   return window['go']['app']['App']['GetCustomOAuthAccounts']();
 }
 
+export function GetDangerousAttachmentType(arg1) {
+  return window['go']['app']['App']['GetDangerousAttachmentType'](arg1);
+}
+
 export function GetDarkComposerBody() {
   return window['go']['app']['App']['GetDarkComposerBody']();
 }
@@ -1318,8 +1322,8 @@ export function NotifyStartupComplete() {
   return window['go']['app']['App']['NotifyStartupComplete']();
 }
 
-export function OpenAttachment(arg1) {
-  return window['go']['app']['App']['OpenAttachment'](arg1);
+export function OpenAttachment(arg1, arg2) {
+  return window['go']['app']['App']['OpenAttachment'](arg1, arg2);
 }
 
 export function OpenComposerWindow(arg1, arg2, arg3, arg4, arg5) {
@@ -1330,12 +1334,12 @@ export function OpenDownloadedFile(arg1) {
   return window['go']['app']['App']['OpenDownloadedFile'](arg1);
 }
 
-export function OpenEncryptedAttachment(arg1, arg2) {
-  return window['go']['app']['App']['OpenEncryptedAttachment'](arg1, arg2);
+export function OpenEncryptedAttachment(arg1, arg2, arg3) {
+  return window['go']['app']['App']['OpenEncryptedAttachment'](arg1, arg2, arg3);
 }
 
-export function OpenFile(arg1) {
-  return window['go']['app']['App']['OpenFile'](arg1);
+export function OpenFile(arg1, arg2) {
+  return window['go']['app']['App']['OpenFile'](arg1, arg2);
 }
 
 export function OpenFolder(arg1) {

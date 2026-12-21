@@ -343,6 +343,8 @@ export function GetCustomCSS():Promise<string>;
 
 export function GetCustomOAuthAccounts():Promise<Array<app.LinkedAccountInfo>>;
 
+export function GetDangerousAttachmentType(arg1:string):Promise<string>;
+
 export function GetDarkComposerBody():Promise<boolean>;
 
 export function GetDarkMailContent():Promise<boolean>;
@@ -681,15 +683,15 @@ export function MoveToFolder(arg1:Array<string>,arg2:string):Promise<void>;
 
 export function NotifyStartupComplete():Promise<void>;
 
-export function OpenAttachment(arg1:string):Promise<void>;
+export function OpenAttachment(arg1:string,arg2:boolean):Promise<void>;
 
 export function OpenComposerWindow(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;
 
 export function OpenDownloadedFile(arg1:string):Promise<void>;
 
-export function OpenEncryptedAttachment(arg1:string,arg2:string):Promise<void>;
+export function OpenEncryptedAttachment(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
-export function OpenFile(arg1:string):Promise<void>;
+export function OpenFile(arg1:string,arg2:boolean):Promise<void>;
 
 export function OpenFolder(arg1:string):Promise<void>;
 
