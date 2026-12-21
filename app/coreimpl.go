@@ -523,7 +523,11 @@ func (h htmlCoreImpl) Sanitize(html string) string {
 	if h.sanitizer == nil {
 		return ""
 	}
-	return h.sanitizer.SanitizeWithRemoteImageBlocking(html)
+	// Extension content renders in the application window, never in the
+	// viewer iframe, so class/id are dropped as well as remote images
+	// blocked (see SanitizeForAppWindow): synced calendar descriptions must
+	// not borrow app utility classes to draw over the UI.
+	return h.sanitizer.SanitizeForAppWindow(html)
 }
 
 // loggerCoreImpl routes Logger calls through the host's zerolog with an

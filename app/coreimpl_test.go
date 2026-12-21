@@ -30,6 +30,19 @@ func TestHTMLCoreImpl_Sanitize(t *testing.T) {
 		t.Errorf("blocked image should record data-original-src, got: %q", img)
 	}
 
+	// Extension HTML renders in the application window: class/id (which
+	// would borrow app utility classes) and overlay inline styles are
+	// dropped, safe formatting stays.
+	cal := h.Sanitize(`<div class="fixed inset-0 z-50" id="x" style="color:red;position:fixed">event</div>`)
+	for _, bad := range []string{"class=", "id=", "position"} {
+		if contains(cal, bad) {
+			t.Errorf("app-window HTML still contains %q: %q", bad, cal)
+		}
+	}
+	if !contains(cal, "color: red") || !contains(cal, "event") {
+		t.Errorf("app-window HTML lost allowed content: %q", cal)
+	}
+
 	// Nil sanitizer must not panic.
 	if got := (htmlCoreImpl{}).Sanitize("<p>x</p>"); got != "" {
 		t.Errorf("nil sanitizer should return empty, got %q", got)

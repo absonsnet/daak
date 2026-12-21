@@ -101,3 +101,117 @@ func TestExtractPlainTextFromHTML_Entities(t *testing.T) {
 		t.Fatalf("expected '& <' in result, got: %s", result)
 	}
 }
+
+// TestSanitize_InlineStyleAllowlist (upstream Aerion security item 15):
+// inline CSS is limited to an explicit property list, so a style can no
+// longer reference a remote resource through escapes, image-set() or
+// scheme-relative URLs that the url() regex does not see, nor overlay UI.
+func TestSanitize_InlineStyleAllowlist(t *testing.T) {
+	s := NewSanitizer()
+
+	kept := s.Sanitize(`<p style="color:#333; font-family:Arial,sans-serif; font-size:14px; text-align:center; padding:4px; margin:0 auto; border:1px solid #ccc; background-color:#fff; width:600px; -webkit-border-radius:4px">x</p>`)
+	// Vendor prefixes are stripped before matching, so -webkit-border-radius
+	// is validated as border-radius and emitted as written.
+	for _, want := range []string{"color: #333", "font-size: 14px", "text-align: center", "padding: 4px", "border: 1px solid #ccc", "background-color: #fff", "width: 600px", "-webkit-border-radius: 4px"} {
+		if !strings.Contains(kept, want) {
+			t.Errorf("safe declaration %q dropped:\n%s", want, kept)
+		}
+	}
+
+	dropped := []string{
+		`background-image:url(\68ttps://evil.test/x)`,
+		`background:url(//evil.test/x)`,
+		`background-image:image-set("https://evil.test/x" 1x)`,
+		`background: u\72l(https://evil.test/x)`,
+		`cursor:url(https://evil.test/c.cur), auto`,
+		`list-style:url(https://evil.test/b.png)`,
+		`list-style-image:url(https://evil.test/b.png)`,
+		`border-image:url(https://evil.test/b.png) 30`,
+		`content:url(https://evil.test/x)`,
+		`position:fixed; top:0; left:0; z-index:9999`,
+		`position:absolute; inset:0`,
+		`transform:translate(-50%,-50%) scale(3)`,
+		`animation:evil 1s infinite`,
+		`width:expression(alert(1))`,
+		`behavior:url(https://evil.test/x.htc)`,
+		`-moz-binding:url(https://evil.test/x.xml#x)`,
+	}
+	for _, decl := range dropped {
+		out := s.Sanitize(`<td style="` + decl + `">x</td>`)
+		for _, bad := range []string{"evil.test", "url(", "image-set", "position", "z-index", "transform", "animation", "expression", "behavior", "binding"} {
+			if strings.Contains(out, bad) {
+				t.Errorf("unsafe declaration survived (%q in output): %q ->\n%s", bad, decl, out)
+			}
+		}
+	}
+}
+
+// TestSanitize_BackgroundAttribute: the HTML background attribute only
+// survives as a canonical http(s) URL, which BlockRemoteImages then
+// neutralises; scheme-relative values are dropped outright.
+func TestSanitize_BackgroundAttribute(t *testing.T) {
+	s := NewSanitizer()
+	if out := s.Sanitize(`<table background="//evil.test/x"><tr><td>x</td></tr></table>`); strings.Contains(out, "evil.test") {
+		t.Errorf("scheme-relative background attribute survived:\n%s", out)
+	}
+	out := s.SanitizeWithRemoteImageBlocking(`<table background="https://evil.test/x"><tr><td>x</td></tr></table>`)
+	if strings.Contains(out, "evil.test") {
+		t.Errorf("remote background attribute not neutralised:\n%s", out)
+	}
+}
+
+// TestBlockRemoteImages_CSSVariants: defence in depth on already-stored HTML
+// — scheme-relative and image-set() references are blanked; cid:/data: stay.
+func TestBlockRemoteImages_CSSVariants(t *testing.T) {
+	cases := map[string]bool{
+		`<p style="background:url(//evil.test/x)">x</p>`:                        false,
+		`<p style="background-image:image-set('https://evil.test/x' 1x)">x</p>`: false,
+		`<p style="background:url(https://evil.test/x)">x</p>`:                  false,
+		`<p style="background:url(cid:part1)">x</p>`:                            true,
+		`<p style="background:url(data:image/png;base64,AAAA)">x</p>`:           true,
+	}
+	for in, mustKeep := range cases {
+		out := BlockRemoteImages(in)
+		keptURL := strings.Contains(out, "evil.test") || strings.Contains(out, "cid:part1") || strings.Contains(out, "data:image")
+		if keptURL != mustKeep {
+			t.Errorf("BlockRemoteImages(%q) = %q, keep=%v", in, out, mustKeep)
+		}
+	}
+}
+
+// TestSanitizeForAppWindow_DropsClassAndID: HTML rendered in the application
+// window cannot carry class/id (it would borrow the app's stylesheet), while
+// the viewer variant keeps them. This is also the composer-quote path, so a
+// CSS-escaped remote url() in quoted mail must not survive it.
+func TestSanitizeForAppWindow_DropsClassAndID(t *testing.T) {
+	s := NewSanitizer()
+	input := `<div class="fixed inset-0 z-50" id="x" style="color:red;position:fixed">hi</div>`
+
+	app := s.SanitizeForAppWindow(input)
+	for _, bad := range []string{"class=", "id=", "position"} {
+		if strings.Contains(app, bad) {
+			t.Fatalf("app-window output still contains %q: %s", bad, app)
+		}
+	}
+	if !strings.Contains(app, "color: red") || !strings.Contains(app, "hi") {
+		t.Fatalf("app-window output lost allowed content: %s", app)
+	}
+
+	viewer := s.Sanitize(input)
+	if !strings.Contains(viewer, `class="fixed inset-0 z-50"`) || !strings.Contains(viewer, `id="x"`) {
+		t.Fatalf("viewer variant must keep class/id: %s", viewer)
+	}
+	if strings.Contains(viewer, "position") {
+		t.Fatalf("viewer variant must still drop position: %s", viewer)
+	}
+
+	// Composer quote: CSS-escaped remote url() and remote <img> are blocked,
+	// the img original is parked in data-original-src for restoration.
+	quote := s.SanitizeForAppWindow(`<p style="background-image:url(\68ttps://evil.test/x)">q</p><img src="https://evil.test/p.png">`)
+	if strings.Contains(quote, "url(") || strings.Contains(quote, `<img src="https`) {
+		t.Fatalf("composer quote still loads remote CSS/image: %s", quote)
+	}
+	if !strings.Contains(quote, `data-original-src="https://evil.test/p.png"`) {
+		t.Fatalf("quoted img original not parked for restoration: %s", quote)
+	}
+}
