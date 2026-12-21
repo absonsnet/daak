@@ -54,6 +54,14 @@ export const ProcessSMIMEMessage = (
 ): Promise<app.SMIMEViewResult> => call('ProcessSMIMEMessage', messageId)
 export const ProcessPGPMessage = (messageId: string): Promise<app.PGPViewResult> =>
   call('ProcessPGPMessage', messageId)
+export const TrustPGPKeyForAddress = (
+  email: string,
+  fingerprint: string
+): Promise<void> => call('TrustPGPKeyForAddress', email, fingerprint)
+export const UntrustPGPKeyForAddress = (
+  email: string,
+  fingerprint: string
+): Promise<void> => call('UntrustPGPKeyForAddress', email, fingerprint)
 export const FetchMessageBody = (messageId: string): Promise<message.Message> =>
   call('FetchMessageBody', messageId)
 

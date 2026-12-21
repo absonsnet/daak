@@ -361,3 +361,11 @@ export function UnsubscribeFromSubscription(arg1, arg2) {
 export function UnsubscribeViaMailto(arg1) {
   return window['go']['app']['ViewerApp']['UnsubscribeViaMailto'](arg1);
 }
+
+export function TrustPGPKeyForAddress(arg1, arg2) {
+  return window['go']['app']['ViewerApp']['TrustPGPKeyForAddress'](arg1, arg2);
+}
+
+export function UntrustPGPKeyForAddress(arg1, arg2) {
+  return window['go']['app']['ViewerApp']['UntrustPGPKeyForAddress'](arg1, arg2);
+}

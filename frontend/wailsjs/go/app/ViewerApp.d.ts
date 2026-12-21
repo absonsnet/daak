@@ -184,3 +184,7 @@ export function UnsubscribeFromMessage(arg1:string):Promise<app.UnsubscribeResul
 
 export function UnsubscribeFromSubscription(arg1:string,arg2:string):Promise<app.UnsubscribeResult>;
 export function UnsubscribeViaMailto(arg1:string):Promise<app.UnsubscribeResult>;
+
+export function TrustPGPKeyForAddress(arg1:string,arg2:string):Promise<void>;
+
+export function UntrustPGPKeyForAddress(arg1:string,arg2:string):Promise<void>;

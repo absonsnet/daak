@@ -31,6 +31,8 @@
     SetPGPEncryptPolicy,
     ListPGPSenderKeys,
     DeletePGPSenderKey,
+    TrustPGPKeyForAddress,
+    UntrustPGPKeyForAddress,
     PickPGPKeyFile,
     ImportPGPKeyFromPath,
     PickRecipientPGPKeyFile,
@@ -433,6 +435,22 @@
     }
   }
 
+  // Warn-and-trust for a cached key that belongs to a different
+  // address than the one it is filed under: trust is scoped to that
+  // address and key, and revocable here.
+  async function handleSetPGPSenderKeyTrust(key: pgp.SenderKey, trust: boolean) {
+    try {
+      if (trust) {
+        await TrustPGPKeyForAddress(key.email, key.fingerprint)
+      } else {
+        await UntrustPGPKeyForAddress(key.email, key.fingerprint)
+      }
+      pgpSenderKeys = (await ListPGPSenderKeys()) || []
+    } catch (err) {
+      console.error('Failed to update PGP key trust:', err)
+    }
+  }
+
   async function handleAddKeyServer() {
     const url = newKeyServerURL.trim()
     if (!url) return
@@ -739,7 +757,20 @@
                 <div class="flex-1 min-w-0">
                   <span class="text-sm truncate block">{key.email}</span>
                   <span class="text-xs text-muted-foreground truncate block">{key.fingerprint?.slice(-16)} &middot; {key.algorithm}</span>
+                  {#if key.addressMismatch}
+                    <span class="text-xs text-amber-700 dark:text-amber-300 truncate block">
+                      {$_('security.pgpKeyBelongsTo', { values: { keyEmails: (key.emails || []).join(', '), email: key.email } })}
+                      &middot; {key.trustedForAddress ? $_('security.pgpKeyTrustedFor', { values: { email: key.email } }) : $_('security.pgpKeyNotTrustedFor', { values: { email: key.email } })}
+                    </span>
+                  {/if}
                 </div>
+                {#if key.addressMismatch}
+                  {#if key.trustedForAddress}
+                    <Button variant="ghost" size="sm" onclick={() => handleSetPGPSenderKeyTrust(key, false)}>{$_('security.pgpUntrustKey')}</Button>
+                  {:else}
+                    <Button variant="outline" size="sm" onclick={() => handleSetPGPSenderKeyTrust(key, true)}>{$_('security.pgpTrustKey')}</Button>
+                  {/if}
+                {/if}
                 <span class="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium flex-shrink-0">
                   {key.source}
                 </span>

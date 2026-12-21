@@ -175,12 +175,36 @@
   let pgpEncryptMessage = $state(false)
   let showPGPEncryptOption = $state(false)  // Only show if account has a PGP key
   let recipientPGPKeyStatus = $state<Record<string, boolean>>({})
+  // Per-recipient detail behind the boolean above: a cached key that
+  // belongs to a different address is unusable (false) until the user
+  // trusts it for the recipient, and is reported separately from a
+  // simply missing key.
+  interface RecipientPGPKeyDetail {
+    status: string
+    keyEmails?: string[]
+    fingerprint?: string
+    trusted?: boolean
+  }
+  let recipientPGPKeyDetails = $state<Record<string, RecipientPGPKeyDetail>>({})
   let missingPGPKeyRecipients = $derived.by(() => {
     if (!pgpEncryptMessage) return []
     const allRecipients = [...toRecipients, ...ccRecipients, ...bccRecipients]
     return allRecipients
       .map(r => r.address)
-      .filter(email => email && recipientPGPKeyStatus[email] === false)
+      .filter(email => email && recipientPGPKeyStatus[email] === false
+        && recipientPGPKeyDetails[email]?.status !== 'address_mismatch')
+  })
+  let mismatchedPGPKeyRecipients = $derived.by(() => {
+    if (!pgpEncryptMessage) return []
+    const allRecipients = [...toRecipients, ...ccRecipients, ...bccRecipients]
+    return [...new Set(allRecipients.map(r => r.address))]
+      .filter(email => email && recipientPGPKeyDetails[email]?.status === 'address_mismatch')
+  })
+  let trustedMismatchedPGPKeyRecipients = $derived.by(() => {
+    if (!pgpEncryptMessage) return []
+    const allRecipients = [...toRecipients, ...ccRecipients, ...bccRecipients]
+    return [...new Set(allRecipients.map(r => r.address))]
+      .filter(email => email && recipientPGPKeyDetails[email]?.status === 'trusted_mismatch')
   })
 
   // Identity-aware cert/key info (for display in security bars)
@@ -252,26 +276,60 @@
   })
 
   let pgpKeyCheckTimeout: ReturnType<typeof setTimeout> | null = null
+  async function refreshRecipientPGPKeyStatus(emails: string[]) {
+    recipientPGPKeyStatus = await api.checkRecipientPGPKeys(emails)
+    const details = await api.getRecipientPGPKeyStatuses(emails)
+    const byEmail: Record<string, RecipientPGPKeyDetail> = {}
+    for (const detail of details || []) {
+      byEmail[detail.email] = detail
+    }
+    recipientPGPKeyDetails = byEmail
+  }
+
   function checkRecipientPGPKeysDebounced(emails: string[]) {
     if (pgpKeyCheckTimeout) clearTimeout(pgpKeyCheckTimeout)
     pgpKeyCheckTimeout = setTimeout(async () => {
       try {
-        recipientPGPKeyStatus = await api.checkRecipientPGPKeys(emails)
+        await refreshRecipientPGPKeyStatus(emails)
 
-        // Auto-discover missing keys via unified WKD+HKP lookup
-        const missingEmails = emails.filter(e => !recipientPGPKeyStatus[e])
+        // Auto-discover missing keys via unified WKD+HKP lookup. A
+        // discovered key is not assumed usable: it may belong to a
+        // different address, so re-check rather than marking it good.
+        const missingEmails = emails.filter(e => recipientPGPKeyDetails[e]?.status === 'missing')
+        let discovered = false
         for (const email of missingEmails) {
           try {
             const armored = await api.lookupPGPKey(email)
-            if (armored) {
-              recipientPGPKeyStatus = { ...recipientPGPKeyStatus, [email]: true }
-            }
+            if (armored) discovered = true
           } catch { /* silent — lookup failure is not an error for the user */ }
+        }
+        if (discovered) {
+          await refreshRecipientPGPKeyStatus(emails)
         }
       } catch (err) {
         console.error('Failed to check recipient PGP keys:', err)
       }
     }, 300)
+  }
+
+  // Warn-and-trust: explicitly trust the mismatched key for this
+  // recipient (scoped to that address and key), or revoke it.
+  async function setRecipientPGPKeyTrust(email: string, trust: boolean) {
+    const fingerprint = recipientPGPKeyDetails[email]?.fingerprint
+    if (!fingerprint) return
+    try {
+      if (trust) {
+        await api.trustPGPKeyForAddress(email, fingerprint)
+      } else {
+        await api.untrustPGPKeyForAddress(email, fingerprint)
+      }
+      const allEmails = [...toRecipients, ...ccRecipients, ...bccRecipients]
+        .map(r => r.address)
+        .filter(Boolean)
+      await refreshRecipientPGPKeyStatus(allEmails)
+    } catch (err) {
+      console.error('Failed to update PGP key trust:', err)
+    }
   }
 
   async function handleImportRecipientCert() {
@@ -302,7 +360,7 @@
         addToast({ type: 'success', message: $_('composer.pgpKeyImported', { values: { email: missingPGPKeyRecipients[0] } }) })
         const allEmails = [...toRecipients, ...ccRecipients, ...bccRecipients]
           .map(r => r.address).filter(Boolean)
-        recipientPGPKeyStatus = await api.checkRecipientPGPKeys(allEmails)
+        await refreshRecipientPGPKeyStatus(allEmails)
       }
     } catch (err) {
       console.error('Failed to import recipient PGP key:', err)
@@ -1376,6 +1434,16 @@
       return false
     }
 
+    // Block send if a recipient's PGP key belongs to a different
+    // address and has not been trusted for them.
+    if (pgpEncryptMessage && mismatchedPGPKeyRecipients.length > 0) {
+      addToast({
+        type: 'error',
+        message: $_('composer.cannotEncryptUntrustedPGPKey', { values: { emails: mismatchedPGPKeyRecipients.join(', ') } }),
+      })
+      return false
+    }
+
     // Block send if PGP encrypt is on but recipients are missing keys
     if (pgpEncryptMessage && missingPGPKeyRecipients.length > 0) {
       addToast({
@@ -2430,6 +2498,23 @@
         <button onclick={() => pgpEncryptMessage = false} class="px-2 py-0.5 rounded hover:bg-amber-200 dark:hover:bg-amber-800 font-medium transition-colors">{$_('common.cancel')}</button>
       </div>
     {/if}
+
+    <!-- Mismatched PGP key warnings (key belongs to another address) -->
+    {#each mismatchedPGPKeyRecipients as email (email)}
+      <div class="flex items-center gap-2 text-xs px-3 py-1.5 bg-amber-50 dark:bg-amber-950/30 border-t border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300">
+        <Icon icon="mdi:key-alert" class="w-3.5 h-3.5 flex-shrink-0" />
+        <span class="flex-1">{$_('composer.pgpKeyAddressMismatch', { values: { email, keyEmails: (recipientPGPKeyDetails[email]?.keyEmails || []).join(', ') } })}</span>
+        <button onclick={() => setRecipientPGPKeyTrust(email, true)} class="px-2 py-0.5 rounded bg-amber-200 dark:bg-amber-800 hover:bg-amber-300 dark:hover:bg-amber-700 font-medium transition-colors">{$_('composer.pgpTrustKeyForRecipient', { values: { email } })}</button>
+        <button onclick={() => pgpEncryptMessage = false} class="px-2 py-0.5 rounded hover:bg-amber-200 dark:hover:bg-amber-800 font-medium transition-colors">{$_('common.cancel')}</button>
+      </div>
+    {/each}
+    {#each trustedMismatchedPGPKeyRecipients as email (email)}
+      <div class="flex items-center gap-2 text-xs px-3 py-1.5 bg-blue-50 dark:bg-blue-950/30 border-t border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300">
+        <Icon icon="mdi:key-check" class="w-3.5 h-3.5 flex-shrink-0" />
+        <span class="flex-1">{$_('composer.pgpKeyTrustedMismatch', { values: { email, keyEmails: (recipientPGPKeyDetails[email]?.keyEmails || []).join(', ') } })}</span>
+        <button onclick={() => setRecipientPGPKeyTrust(email, false)} class="px-2 py-0.5 rounded hover:bg-blue-200 dark:hover:bg-blue-800 font-medium transition-colors">{$_('security.pgpUntrustKey')}</button>
+      </div>
+    {/each}
 
     <!-- Footer -->
     <div class="flex items-center gap-2 px-4 py-2 border-t border-border text-sm text-muted-foreground">

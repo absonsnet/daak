@@ -29,7 +29,24 @@ func NewVerifier(store *Store, log zerolog.Logger) *Verifier {
 // VerifyAndUnwrap detects PGP/MIME signed content, verifies the signature,
 // caches the sender key, and returns the verification result plus the
 // unwrapped inner body. If the message is not PGP signed, returns (nil, nil).
+// The signer is checked against the message's own From header: a valid
+// signature by a key that does not carry the From address is reported
+// as an address mismatch, never as a clean verified signature.
 func (v *Verifier) VerifyAndUnwrap(raw []byte) (*SignatureResult, []byte) {
+	return v.verifyAndUnwrap(raw, "")
+}
+
+// VerifyAndUnwrapForSender is VerifyAndUnwrap with the sender address
+// supplied by the caller, for content whose own headers carry no From
+// (the inner content of an encrypted message). An empty fromEmail
+// falls back to the From header in raw; with neither, the signer
+// cannot be matched to a sender and the result is a mismatch, not a
+// clean verified signature.
+func (v *Verifier) VerifyAndUnwrapForSender(raw []byte, fromEmail string) (*SignatureResult, []byte) {
+	return v.verifyAndUnwrap(raw, fromEmail)
+}
+
+func (v *Verifier) verifyAndUnwrap(raw []byte, fromEmail string) (*SignatureResult, []byte) {
 	// Parse the message to find Content-Type
 	headerEnd := bytes.Index(raw, []byte("\r\n\r\n"))
 	if headerEnd == -1 {
@@ -60,11 +77,17 @@ func (v *Verifier) VerifyAndUnwrap(raw []byte) (*SignatureResult, []byte) {
 		return nil, nil
 	}
 
-	return v.verifyMultipartSigned(raw, params)
+	if fromEmail == "" {
+		fromEmail = NormalizeAddress(extractHeaderValue(headers, "From"))
+	} else {
+		fromEmail = NormalizeAddress(fromEmail)
+	}
+
+	return v.verifyMultipartSigned(raw, params, fromEmail)
 }
 
 // verifyMultipartSigned handles PGP/MIME signed messages (multipart/signed)
-func (v *Verifier) verifyMultipartSigned(raw []byte, params map[string]string) (*SignatureResult, []byte) {
+func (v *Verifier) verifyMultipartSigned(raw []byte, params map[string]string, fromEmail string) (*SignatureResult, []byte) {
 	boundary := params["boundary"]
 	if boundary == "" {
 		return &SignatureResult{
@@ -186,28 +209,53 @@ func (v *Verifier) verifyMultipartSigned(raw []byte, params map[string]string) (
 		}, signedContent
 	}
 
-	// Signature verified — extract signer info
-	signerEmail := ExtractEmailFromKey(signer)
+	// Signature verified cryptographically. That alone does not make
+	// it a verified signature from the sender: the signing key must
+	// also carry the From address, or the user must have explicitly
+	// trusted this key for that address.
+	signerEmails := KeyEmails(signer)
+	signerFingerprint := KeyFingerprint(signer)
+	signerEmail := ""
+	if KeyMatchesAddress(signerEmails, fromEmail) {
+		signerEmail = fromEmail
+	} else if len(signerEmails) > 0 {
+		signerEmail = signerEmails[0]
+	}
 	signerKeyID := fmt.Sprintf("%016X", signer.PrimaryKey.KeyId)
 
-	// Cache the sender's public key
-	v.cacheSenderKey(signer, signerEmail)
+	// Cache the signer's public key under each address it carries.
+	v.cacheSenderKey(signer, signerEmails)
+
+	result := &SignatureResult{
+		SignerEmail:       signerEmail,
+		SignerEmails:      signerEmails,
+		SignerKeyID:       signerKeyID,
+		SignerFingerprint: signerFingerprint,
+		FromEmail:         fromEmail,
+	}
 
 	// Check if the key is expired
 	if IsKeyExpired(signer) {
-		return &SignatureResult{
-			Status:       StatusExpiredKey,
-			SignerEmail:  signerEmail,
-			SignerKeyID:  signerKeyID,
-			ErrorMessage: "signing key has expired",
-		}, signedContent
+		result.Status = StatusExpiredKey
+		result.ErrorMessage = "signing key has expired"
+		return result, signedContent
 	}
 
-	return &SignatureResult{
-		Status:      StatusSigned,
-		SignerEmail: signerEmail,
-		SignerKeyID: signerKeyID,
-	}, signedContent
+	switch {
+	case KeyMatchesAddress(signerEmails, fromEmail):
+		result.Status = StatusSigned
+	case v.store != nil && v.store.IsKeyTrustedForAddress(fromEmail, signerFingerprint):
+		result.Status = StatusSignedTrustedMismatch
+		result.ErrorMessage = "signing key does not carry the sender address, but is trusted for it"
+	default:
+		result.Status = StatusAddressMismatch
+		if fromEmail == "" {
+			result.ErrorMessage = "signer cannot be matched to a sender address"
+		} else {
+			result.ErrorMessage = "signing key does not carry the sender address"
+		}
+	}
+	return result, signedContent
 }
 
 // buildKeyring creates an openpgp.EntityList from all known keys
@@ -235,20 +283,27 @@ func (v *Verifier) buildKeyring() (openpgp.EntityList, error) {
 	return keyring, nil
 }
 
-// cacheSenderKey stores the signer's public key for future reference
-func (v *Verifier) cacheSenderKey(entity *openpgp.Entity, email string) {
-	if email == "" {
+// cacheSenderKey stores the signer's public key under each address
+// the key itself carries, so later recipient lookups by any of those
+// addresses find it as a matched key. It is never filed under the
+// From address when the key does not carry it: that filing is exactly
+// the silent mismatch this check exists to surface, and only an
+// explicit trust decision may bridge it.
+func (v *Verifier) cacheSenderKey(entity *openpgp.Entity, emails []string) {
+	if len(emails) == 0 {
 		return
 	}
 
 	armored, err := ArmorPublicKey(entity)
 	if err != nil {
-		v.log.Warn().Err(err).Str("email", email).Msg("Failed to armor sender key for caching")
+		v.log.Warn().Err(err).Msg("Failed to armor sender key for caching")
 		return
 	}
 
-	if err := v.store.CacheSenderKey(email, armored, "message"); err != nil {
-		v.log.Warn().Err(err).Str("email", email).Msg("Failed to cache sender key")
+	for _, email := range emails {
+		if err := v.store.CacheSenderKey(email, armored, "message"); err != nil {
+			v.log.Warn().Err(err).Str("email", email).Msg("Failed to cache sender key")
+		}
 	}
 }
 

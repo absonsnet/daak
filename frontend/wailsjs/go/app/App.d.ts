@@ -975,3 +975,11 @@ export function UpdateContactSource(arg1:string,arg2:carddav.SourceConfig):Promi
 export function UpdateIdentity(arg1:string,arg2:account.IdentityConfig):Promise<account.Identity>;
 
 export function UpdateLocalFlags(arg1:Array<string>,arg2:any,arg3:any):Promise<void>;
+
+export function GetRecipientPGPKeyStatuses(arg1:Array<string>):Promise<Array<pgp.RecipientKeyStatus>>;
+
+export function TrustPGPKeyForAddress(arg1:string,arg2:string):Promise<void>;
+
+export function UntrustPGPKeyForAddress(arg1:string,arg2:string):Promise<void>;
+
+export function ListPGPAddressTrusts():Promise<Array<pgp.AddressTrust>>;

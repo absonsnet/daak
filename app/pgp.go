@@ -190,7 +190,10 @@ func (a *App) GetPGPKeyForEmail(accountID, email string) (*pgp.Key, error) {
 	return key, nil
 }
 
-// CheckRecipientPGPKeys checks which recipients have PGP public keys available
+// CheckRecipientPGPKeys checks which recipients have a usable PGP public
+// key: one carrying their address, or a mismatched key the user has
+// explicitly trusted for them. A key belonging to a different address
+// reports false until trusted (see GetRecipientPGPKeyStatuses).
 func (a *App) CheckRecipientPGPKeys(emails []string) (map[string]bool, error) {
 	armoredKeys, err := a.pgpStore.GetSenderKeyArmoreds(emails)
 	if err != nil {
@@ -203,6 +206,41 @@ func (a *App) CheckRecipientPGPKeys(emails []string) (map[string]bool, error) {
 		result[email] = hasKey
 	}
 	return result, nil
+}
+
+// GetRecipientPGPKeyStatuses reports per recipient whether their cached
+// PGP key may be encrypted to, and when it may not, why: missing,
+// expired, or belonging to a different address that is not trusted for
+// the recipient (the warn-and-trust case).
+func (a *App) GetRecipientPGPKeyStatuses(emails []string) ([]pgp.RecipientKeyStatus, error) {
+	statuses, err := a.pgpStore.RecipientKeyStatuses(emails)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check recipient PGP keys: %w", err)
+	}
+	return statuses, nil
+}
+
+// TrustPGPKeyForAddress records the user's explicit decision to trust
+// the key with this fingerprint for an address it does not carry. The
+// decision is scoped to that address and key only and can be revoked
+// with UntrustPGPKeyForAddress.
+func (a *App) TrustPGPKeyForAddress(email, fingerprint string) error {
+	return a.pgpStore.TrustKeyForAddress(email, fingerprint)
+}
+
+// UntrustPGPKeyForAddress revokes a previous trust decision.
+func (a *App) UntrustPGPKeyForAddress(email, fingerprint string) error {
+	return a.pgpStore.UntrustKeyForAddress(email, fingerprint)
+}
+
+// ListPGPAddressTrusts returns every recorded key-for-address trust
+// decision, for display and revocation in settings.
+func (a *App) ListPGPAddressTrusts() ([]pgp.AddressTrust, error) {
+	trusts, err := a.pgpStore.ListAddressTrusts()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list PGP address trusts: %w", err)
+	}
+	return trusts, nil
 }
 
 // PickRecipientPGPKeyFile opens a file picker for PGP public key files
