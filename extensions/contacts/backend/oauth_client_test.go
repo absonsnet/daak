@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/absonsnet/daak/internal/kit/davutil"
 )
 
 // stubRoundTripper answers with 401 for the revoked token and 200 for the
@@ -129,5 +131,43 @@ func TestRefreshingBearerTransport_NoRefresherReturns401(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401 with no refresher wired", resp.StatusCode)
+	}
+}
+
+// TestRefreshingBearerTransport_CredentialsSuppressed: when the DAV
+// redirect policy has stripped credentials for a hop (cross-domain or
+// downgrade redirect), the transport must send the request
+// unauthenticated — no token injection and no refresh-and-retry
+// answering a 401 from the new origin.
+func TestRefreshingBearerTransport_CredentialsSuppressed(t *testing.T) {
+	api := NewAPI(nil, nil, nil, nil, nil)
+	refreshes := 0
+	api.SetStandaloneSourceTokenRefresher(func(sourceID string) (string, error) {
+		refreshes++
+		return "fresh-token", nil
+	})
+
+	base := &stubRoundTripper{}
+	tr := &refreshingBearerTransport{base: base, api: api, sourceID: "src-1", token: "revoked-token"}
+	req, err := http.NewRequest(http.MethodGet, "https://evil.example.net/dav/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer caller-token")
+	req = req.WithContext(davutil.WithCredentialsSuppressed(req.Context()))
+
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want the origin's 401 passed through", resp.StatusCode)
+	}
+	if refreshes != 0 {
+		t.Fatalf("refreshes = %d, want 0 under suppression", refreshes)
+	}
+	if got := base.tokens; len(got) != 1 || got[0] != "" {
+		t.Fatalf("request tokens = %v, want exactly one unauthenticated request", got)
 	}
 }
