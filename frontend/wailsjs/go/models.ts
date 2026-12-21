@@ -4089,6 +4089,7 @@ export namespace smime {
 	    notBefore: any;
 	    // Go type: time
 	    notAfter: any;
+	    trustState: string;
 	    // Go type: time
 	    collectedAt: any;
 	    // Go type: time
@@ -4106,6 +4107,7 @@ export namespace smime {
 	        this.issuer = source["issuer"];
 	        this.serialNumber = source["serialNumber"];
 	        this.fingerprint = source["fingerprint"];
+	        this.trustState = source["trustState"];
 	        this.notBefore = this.convertValues(source["notBefore"], null);
 	        this.notAfter = this.convertValues(source["notAfter"], null);
 	        this.collectedAt = this.convertValues(source["collectedAt"], null);

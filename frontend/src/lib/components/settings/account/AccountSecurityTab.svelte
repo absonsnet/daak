@@ -903,6 +903,7 @@
             {$_('security.importButton')}
           </Button>
         </div>
+        <p class="text-xs text-muted-foreground">{$_('security.recipientCertsTrustHelp')}</p>
         {#if senderCerts.length === 0}
           <p class="text-sm text-muted-foreground py-2">{$_('security.noRecipientCertsHelp')}</p>
         {:else}
@@ -911,7 +912,16 @@
               <div class="flex items-center gap-3 p-2 rounded-md border border-border">
                 <Icon icon="mdi:account-key-outline" class="w-4 h-4 text-muted-foreground flex-shrink-0" />
                 <div class="flex-1 min-w-0">
-                  <span class="text-sm truncate block">{cert.email}</span>
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm truncate">{cert.email}</span>
+                    {#if cert.trustState === 'trusted'}
+                      <span class="text-[10px] px-1.5 py-0.5 rounded bg-green-500/10 text-green-600 dark:text-green-400 font-medium flex-shrink-0">{$_('security.certTrustTrustedBadge')}</span>
+                    {:else if cert.trustState === 'untrusted'}
+                      <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-medium flex-shrink-0">{$_('security.certTrustUntrustedBadge')}</span>
+                    {:else}
+                      <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-medium flex-shrink-0">{$_('security.certTrustUnknownBadge')}</span>
+                    {/if}
+                  </div>
                   <span class="text-xs text-muted-foreground truncate block">{cert.subject}</span>
                 </div>
                 <span class="text-xs text-muted-foreground flex-shrink-0">

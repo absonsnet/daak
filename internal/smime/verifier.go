@@ -299,12 +299,19 @@ func (v *Verifier) verifyPKCS7(p7 *pkcs7.PKCS7) *SignatureResult {
 	}
 
 	// The signature is sound. Cache the actual signer certificate under
-	// the actual signer identity. Whether certs from untrusted or
-	// self-signed signatures should be cached at all (they are later
-	// offered for encryption) is a separate policy decision; the cache
-	// store records no trust level, so nothing cached here is marked
-	// trusted.
-	v.cacheSenderCert(signerCert, signerEmail)
+	// the actual signer identity, together with its trust state: the
+	// certificate is trusted only if its own chain validates against
+	// the trust roots. A self-signed or otherwise untrusted signer
+	// cert is still collected (so it can be shown and later
+	// re-validated), but recorded as untrusted and excluded from
+	// encryption lookup. Caching also re-validates a previously
+	// cached certificate of unknown or untrusted state.
+	chainErr := v.verifySignerChains(p7, signerCerts)
+	trust := TrustUntrusted
+	if v.verifyCertChain(p7, signerCert) == nil {
+		trust = TrustTrusted
+	}
+	v.cacheSenderCert(signerCert, signerEmail, trust)
 
 	now := time.Now()
 	for _, cert := range signerCerts {
@@ -318,7 +325,7 @@ func (v *Verifier) verifyPKCS7(p7 *pkcs7.PKCS7) *SignatureResult {
 		}
 	}
 
-	if err := v.verifySignerChains(p7, signerCerts); err == nil {
+	if chainErr == nil {
 		return &SignatureResult{
 			Status:      StatusSigned,
 			SignerEmail: signerEmail,
@@ -336,7 +343,7 @@ func (v *Verifier) verifyPKCS7(p7 *pkcs7.PKCS7) *SignatureResult {
 			Status:       StatusUnknownSigner,
 			SignerEmail:  signerEmail,
 			SignerName:   signerName,
-			ErrorMessage: fmt.Sprintf("signer certificate does not chain to a trusted root: %v", err),
+			ErrorMessage: fmt.Sprintf("signer certificate does not chain to a trusted root: %v", chainErr),
 		}
 	}
 }
@@ -368,10 +375,10 @@ func signerIdentity(cert *x509.Certificate) (email, name string) {
 	return email, cert.Subject.CommonName
 }
 
-// verifySignerChains checks that every signer certificate chains to a
-// trust root, using the other embedded certificates as intermediates.
-func (v *Verifier) verifySignerChains(p7 *pkcs7.PKCS7, signerCerts []*x509.Certificate) error {
-	roots := v.roots
+// chainPools returns the trust roots and the intermediates embedded in
+// the message, for chain validation.
+func (v *Verifier) chainPools(p7 *pkcs7.PKCS7) (roots, intermediates *x509.CertPool) {
+	roots = v.roots
 	if roots == nil {
 		var err error
 		roots, err = x509.SystemCertPool()
@@ -382,11 +389,29 @@ func (v *Verifier) verifySignerChains(p7 *pkcs7.PKCS7, signerCerts []*x509.Certi
 		}
 	}
 
-	intermediates := x509.NewCertPool()
+	intermediates = x509.NewCertPool()
 	for _, cert := range p7.Certificates {
 		intermediates.AddCert(cert)
 	}
+	return roots, intermediates
+}
 
+// verifyCertChain checks that one certificate chains to a trust root,
+// using the other embedded certificates as intermediates.
+func (v *Verifier) verifyCertChain(p7 *pkcs7.PKCS7, cert *x509.Certificate) error {
+	roots, intermediates := v.chainPools(p7)
+	_, err := cert.Verify(x509.VerifyOptions{
+		Roots:         roots,
+		Intermediates: intermediates,
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection},
+	})
+	return err
+}
+
+// verifySignerChains checks that every signer certificate chains to a
+// trust root, using the other embedded certificates as intermediates.
+func (v *Verifier) verifySignerChains(p7 *pkcs7.PKCS7, signerCerts []*x509.Certificate) error {
+	roots, intermediates := v.chainPools(p7)
 	for _, cert := range signerCerts {
 		if _, err := cert.Verify(x509.VerifyOptions{
 			Roots:         roots,
@@ -411,8 +436,8 @@ func isSelfSignedCert(cert *x509.Certificate) bool {
 }
 
 // cacheSenderCert stores the signer's certificate for future reference,
-// keyed by the signer's own email address.
-func (v *Verifier) cacheSenderCert(cert *x509.Certificate, email string) {
+// keyed by the signer's own email address, with its trust state.
+func (v *Verifier) cacheSenderCert(cert *x509.Certificate, email string, trust SenderCertTrust) {
 	if v.store == nil || email == "" || cert == nil {
 		return
 	}
@@ -422,7 +447,7 @@ func (v *Verifier) cacheSenderCert(cert *x509.Certificate, email string) {
 		Bytes: cert.Raw,
 	})
 
-	if err := v.store.CacheSenderCert(email, string(certPEM)); err != nil {
+	if err := v.store.CacheSenderCert(email, string(certPEM), trust); err != nil {
 		v.log.Warn().Err(err).Str("email", email).Msg("Failed to cache sender certificate")
 	}
 }

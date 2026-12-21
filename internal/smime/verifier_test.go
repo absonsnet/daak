@@ -1,6 +1,7 @@
 package smime
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -103,7 +104,7 @@ func makeSelfSigned(t *testing.T, cn, email string, notBefore, notAfter time.Tim
 
 // signContent builds a PKCS#7 signed-data object over content, embedding
 // extraCerts before the signer cert in the structure where possible.
-func signContent(t *testing.T, content []byte, signer *x509.Certificate, key *ecdsa.PrivateKey, extraCerts ...*x509.Certificate) *pkcs7.PKCS7 {
+func signContent(t *testing.T, content []byte, signer *x509.Certificate, key crypto.Signer, extraCerts ...*x509.Certificate) *pkcs7.PKCS7 {
 	t.Helper()
 	sd, err := pkcs7.NewSignedData(content)
 	if err != nil {

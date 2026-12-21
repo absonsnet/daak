@@ -188,8 +188,14 @@ func (s *Store) GetDefaultCertificate(accountID string) (*Certificate, string, e
 	return cert, certChainPEM, nil
 }
 
-// CacheSenderCert stores or updates a sender's public certificate from a signed message
-func (s *Store) CacheSenderCert(email, certPEM string) error {
+// CacheSenderCert stores or updates a sender's public certificate from a
+// signed message, recording how much the certificate is trusted. Trust
+// for a given certificate is monotonic: a certificate once recorded as
+// trusted is never downgraded by a later sighting that could not
+// re-validate its chain (for example a message omitting intermediates),
+// while an unknown or untrusted certificate is upgraded when a later
+// sighting validates. Only trusted certificates are used for encryption.
+func (s *Store) CacheSenderCert(email, certPEM string, trust SenderCertTrust) error {
 	// Parse the PEM to extract metadata
 	block, _ := pem.Decode([]byte(certPEM))
 	if block == nil {
@@ -207,15 +213,26 @@ func (s *Store) CacheSenderCert(email, certPEM string) error {
 	id := uuid.New().String()
 	now := time.Now()
 
+	if trust != TrustTrusted && trust != TrustUntrusted {
+		trust = TrustUnknown
+	}
+
 	_, err = s.db.Exec(`
 		INSERT INTO smime_sender_certs (id, email, subject, issuer, serial_number,
-			fingerprint, not_before, not_after, cert_pem, collected_at, last_seen_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			fingerprint, not_before, not_after, cert_pem, trust_state, collected_at, last_seen_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(fingerprint) DO UPDATE SET
-			last_seen_at = excluded.last_seen_at`,
+			last_seen_at = excluded.last_seen_at,
+			trust_state = CASE
+				WHEN smime_sender_certs.trust_state = 'trusted' OR excluded.trust_state = 'trusted'
+					THEN 'trusted'
+				WHEN excluded.trust_state = 'untrusted'
+					THEN 'untrusted'
+				ELSE smime_sender_certs.trust_state
+			END`,
 		id, email, cert.Subject.String(), cert.Issuer.String(),
 		cert.SerialNumber.String(), fingerprint,
-		cert.NotBefore, cert.NotAfter, certPEM, now, now,
+		cert.NotBefore, cert.NotAfter, certPEM, string(trust), now, now,
 	)
 	return err
 }
@@ -224,7 +241,7 @@ func (s *Store) CacheSenderCert(email, certPEM string) error {
 func (s *Store) GetSenderCerts(email string) ([]*SenderCert, error) {
 	rows, err := s.db.Query(`
 		SELECT id, email, subject, issuer, serial_number, fingerprint,
-			not_before, not_after, collected_at, last_seen_at
+			not_before, not_after, trust_state, collected_at, last_seen_at
 		FROM smime_sender_certs WHERE email = ?
 		ORDER BY last_seen_at DESC`, email,
 	)
@@ -239,7 +256,7 @@ func (s *Store) GetSenderCerts(email string) ([]*SenderCert, error) {
 		if err := rows.Scan(
 			&cert.ID, &cert.Email, &cert.Subject, &cert.Issuer,
 			&cert.SerialNumber, &cert.Fingerprint,
-			&cert.NotBefore, &cert.NotAfter,
+			&cert.NotBefore, &cert.NotAfter, &cert.TrustState,
 			&cert.CollectedAt, &cert.LastSeenAt,
 		); err != nil {
 			return nil, err
@@ -253,7 +270,7 @@ func (s *Store) GetSenderCerts(email string) ([]*SenderCert, error) {
 func (s *Store) ListAllSenderCerts() ([]*SenderCert, error) {
 	rows, err := s.db.Query(`
 		SELECT id, email, subject, issuer, serial_number, fingerprint,
-			not_before, not_after, collected_at, last_seen_at
+			not_before, not_after, trust_state, collected_at, last_seen_at
 		FROM smime_sender_certs
 		ORDER BY last_seen_at DESC`,
 	)
@@ -268,7 +285,7 @@ func (s *Store) ListAllSenderCerts() ([]*SenderCert, error) {
 		if err := rows.Scan(
 			&cert.ID, &cert.Email, &cert.Subject, &cert.Issuer,
 			&cert.SerialNumber, &cert.Fingerprint,
-			&cert.NotBefore, &cert.NotAfter,
+			&cert.NotBefore, &cert.NotAfter, &cert.TrustState,
 			&cert.CollectedAt, &cert.LastSeenAt,
 		); err != nil {
 			return nil, err
@@ -335,8 +352,13 @@ func (s *Store) SetEncryptPolicy(accountID, policy string) error {
 	return err
 }
 
-// GetSenderCertPEMs returns PEM-encoded certificates for multiple email addresses (batch lookup for encryption).
-// Returns a map of email -> certPEM for emails that have a valid (non-expired) certificate.
+// GetSenderCertPEMs returns PEM-encoded certificates for multiple email
+// addresses (batch lookup for encryption). Returns a map of
+// email -> certPEM for emails that have a trusted certificate within
+// its validity window. Untrusted and unknown-trust certificates are
+// never returned: mail must not be encrypted to an unverified
+// certificate by default. Callers that were asked to encrypt must fail
+// for recipients missing from the map, never fall back to plaintext.
 func (s *Store) GetSenderCertPEMs(emails []string) (map[string]string, error) {
 	result := make(map[string]string)
 	if len(emails) == 0 {
@@ -345,25 +367,42 @@ func (s *Store) GetSenderCertPEMs(emails []string) (map[string]string, error) {
 
 	now := time.Now()
 	for _, email := range emails {
-		var certPEM string
-		var notAfter time.Time
-		err := s.db.QueryRow(`
-			SELECT cert_pem, not_after FROM smime_sender_certs
-			WHERE email = ? ORDER BY last_seen_at DESC LIMIT 1`, email,
-		).Scan(&certPEM, &notAfter)
+		rows, err := s.db.Query(`
+			SELECT cert_pem, not_before, not_after FROM smime_sender_certs
+			WHERE email = ? AND trust_state = 'trusted'
+			ORDER BY last_seen_at DESC`, email,
+		)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		if now.After(notAfter) {
-			continue // Skip expired certs
+		for rows.Next() {
+			var certPEM string
+			var notBefore, notAfter time.Time
+			if err := rows.Scan(&certPEM, &notBefore, &notAfter); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if now.Before(notBefore) || now.After(notAfter) {
+				continue // Skip certs outside their validity window
+			}
+			result[email] = certPEM
+			break
 		}
-		result[email] = certPEM
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
 
 	return result, nil
 }
 
-// ImportSenderCertFromFile imports a recipient certificate from PEM/DER file content
+// ImportSenderCertFromFile imports a recipient certificate from PEM/DER
+// file content. Importing is an explicit trust decision by the user, so
+// the certificate is recorded as trusted and may be used for
+// encryption, including when the same certificate was previously
+// collected from signed mail as untrusted.
 func (s *Store) ImportSenderCertFromFile(email string, certData []byte) error {
 	// Try PEM first
 	block, _ := pem.Decode(certData)
@@ -386,5 +425,5 @@ func (s *Store) ImportSenderCertFromFile(email string, certData []byte) error {
 		Bytes: cert.Raw,
 	}))
 
-	return s.CacheSenderCert(email, certPEM)
+	return s.CacheSenderCert(email, certPEM, TrustTrusted)
 }
