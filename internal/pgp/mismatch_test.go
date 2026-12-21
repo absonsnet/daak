@@ -70,6 +70,30 @@ func signedMessageFrom(t *testing.T, entity *openpgp.Entity, fromEmail string) [
 	return msg.Bytes()
 }
 
+// configureSenderKey gives account "acc" a usable key for me@x.test:
+// encryption requires the sender's own key (fail-closed send policy),
+// so recipient-trust tests must configure one.
+func configureSenderKey(t *testing.T, store *Store) {
+	t.Helper()
+	if _, err := store.db.Exec(
+		`INSERT INTO accounts (id, name, email, imap_host, smtp_host, username)
+		 VALUES ('acc', 'Me', 'me@x.test', 'imap', 'smtp', 'me')`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	entity := mismatchTestEntity(t, "me@x.test")
+	key := ExtractKeyMetadata(entity)
+	key.AccountID = "acc"
+	key.IsDefault = true
+	pub, err := ArmorPublicKey(entity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveKey(key, pub); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func cacheEntity(t *testing.T, store *Store, filedUnder string, entity *openpgp.Entity) string {
 	t.Helper()
 	armored, err := ArmorPublicKey(entity)
@@ -178,6 +202,7 @@ func TestVerify_UnknownSenderNeverSigned(t *testing.T) {
 // recipient; trust for one address does not cover another.
 func TestEncrypt_MismatchedRecipientKeyNeedsTrust(t *testing.T) {
 	store := mismatchTestStore(t)
+	configureSenderKey(t, store)
 	entity := mismatchTestEntity(t, "alice@x.test")
 	fp := cacheEntity(t, store, "bob@x.test", entity)
 	// The same key also filed under carol: trusting it for bob must
@@ -238,6 +263,7 @@ func TestEncrypt_MismatchedRecipientKeyNeedsTrust(t *testing.T) {
 // no trust decision.
 func TestEncrypt_MatchedRecipientKeyUsable(t *testing.T) {
 	store := mismatchTestStore(t)
+	configureSenderKey(t, store)
 	entity := mismatchTestEntity(t, "alice@x.test")
 	cacheEntity(t, store, "alice@x.test", entity)
 
