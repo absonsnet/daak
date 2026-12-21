@@ -296,7 +296,7 @@ func TestSendSecurityPositiveControls(t *testing.T) {
 		nb, na := validCertWindow()
 		installSendSMIMECert(t, h, credStore, "me@example.com", true, true, nb, na)
 		recipientPEM := installSendSMIMECert(t, h, credStore, "ada@example.com", false, false, nb, na)
-		if err := h.svc.ops.smimeStore.CacheSenderCert("ada@example.com", recipientPEM); err != nil {
+		if err := h.svc.ops.smimeStore.CacheSenderCert("ada@example.com", recipientPEM, smime.TrustTrusted); err != nil {
 			t.Fatal(err)
 		}
 		msg := testComposeMessage()
@@ -561,7 +561,7 @@ func TestSendEncryptFailsWithoutSenderIdentity(t *testing.T) {
 		if _, err := h.db.Exec(`DELETE FROM smime_certificates`); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.svc.ops.smimeStore.CacheSenderCert("ada@example.com", recipientPEM); err != nil {
+		if err := h.svc.ops.smimeStore.CacheSenderCert("ada@example.com", recipientPEM, smime.TrustTrusted); err != nil {
 			t.Fatal(err)
 		}
 		msg := testComposeMessage()
