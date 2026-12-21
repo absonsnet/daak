@@ -114,6 +114,10 @@ export function GetConversation(arg1, arg2) {
   return window['go']['app']['ViewerApp']['GetConversation'](arg1, arg2);
 }
 
+export function GetDangerousAttachmentType(arg1) {
+  return window['go']['app']['ViewerApp']['GetDangerousAttachmentType'](arg1);
+}
+
 export function GetInlineAttachments(arg1) {
   return window['go']['app']['ViewerApp']['GetInlineAttachments'](arg1);
 }
@@ -210,8 +214,8 @@ export function NotifyStartupComplete() {
   return window['go']['app']['ViewerApp']['NotifyStartupComplete']();
 }
 
-export function OpenAttachment(arg1) {
-  return window['go']['app']['ViewerApp']['OpenAttachment'](arg1);
+export function OpenAttachment(arg1, arg2) {
+  return window['go']['app']['ViewerApp']['OpenAttachment'](arg1, arg2);
 }
 
 export function OpenComposerForAddress(arg1) {
@@ -226,12 +230,12 @@ export function OpenComposerForReply(arg1, arg2) {
   return window['go']['app']['ViewerApp']['OpenComposerForReply'](arg1, arg2);
 }
 
-export function OpenEncryptedAttachment(arg1, arg2) {
-  return window['go']['app']['ViewerApp']['OpenEncryptedAttachment'](arg1, arg2);
+export function OpenEncryptedAttachment(arg1, arg2, arg3) {
+  return window['go']['app']['ViewerApp']['OpenEncryptedAttachment'](arg1, arg2, arg3);
 }
 
-export function OpenFile(arg1) {
-  return window['go']['app']['ViewerApp']['OpenFile'](arg1);
+export function OpenFile(arg1, arg2) {
+  return window['go']['app']['ViewerApp']['OpenFile'](arg1, arg2);
 }
 
 export function OpenFolder(arg1) {

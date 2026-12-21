@@ -1,10 +1,12 @@
 <script lang="ts">
   import Icon from '@iconify/svelte'
-  import { GetAttachments, SaveAttachmentAs, SaveAllAttachments, OpenAttachment, SaveEncryptedAttachmentAs, OpenEncryptedAttachment, SaveAllEncryptedAttachments, OpenFile, OpenFolder } from '$lib/viewerBindings'
+  import { GetAttachments, SaveAttachmentAs, SaveAllAttachments, OpenAttachment, SaveEncryptedAttachmentAs, OpenEncryptedAttachment, SaveAllEncryptedAttachments, OpenFile, OpenFolder, GetDangerousAttachmentType } from '$lib/viewerBindings'
   // @ts-ignore - wailsjs path
   import { message as messageModels } from '../../../../wailsjs/go/models'
   import { toasts } from '$lib/stores/toast'
   import { _ } from '$lib/i18n'
+  import { ConfirmDialog } from '$lib/components/ui/confirm-dialog'
+  import { ConfirmDialogRequester } from '$lib/confirmDialog.svelte'
 
   // Decrypted attachment metadata (from encrypted messages, not in DB)
   interface DecryptedAttachment {
@@ -57,6 +59,48 @@
     }
   }
 
+  // Confirm before opening a dangerous attachment type (program,
+  // script, installer, ...). The backend classifies the type and
+  // refuses an unconfirmed open, so this dialog is the user decision
+  // the backend gate waits for — same ConfirmDialog pattern as
+  // unsubscribe and Empty Spam. Saving never asks: saving is not
+  // opening, so the save paths below stay unblocked and only their
+  // post-save "Open File" action confirms.
+  const dangerousOpenConfirm = new ConfirmDialogRequester()
+
+  // Returns whether the open may proceed and the confirmedDangerous
+  // flag to pass the backend: safe types proceed unconfirmed, a
+  // dangerous type proceeds only when the user confirms.
+  async function confirmDangerousOpen(
+    checkName: string,
+    displayName: string
+  ): Promise<{ proceed: boolean; confirmedDangerous: boolean }> {
+    const type = await GetDangerousAttachmentType(checkName)
+    if (!type) return { proceed: true, confirmedDangerous: false }
+    const confirmed = await dangerousOpenConfirm.request({
+      title: $_('attachment.dangerousOpenTitle'),
+      description: $_('attachment.dangerousOpenDescription', {
+        values: { filename: displayName, type }
+      }),
+      confirmLabel: $_('attachment.dangerousOpenConfirm'),
+      variant: 'destructive'
+    })
+    return { proceed: confirmed, confirmedDangerous: confirmed }
+  }
+
+  // Post-save toast "Open File": a saved program still needs its own
+  // confirmation before it runs.
+  async function handleOpenSavedFile(path: string, filename: string) {
+    try {
+      const { proceed, confirmedDangerous } = await confirmDangerousOpen(path, filename)
+      if (!proceed) return
+      await OpenFile(path, confirmedDangerous)
+    } catch (err) {
+      console.error('Failed to open saved attachment:', err)
+      toasts.error($_('toast.failedToOpenAttachment', { values: { filename } }))
+    }
+  }
+
   async function handleDownload(att: messageModels.Attachment) {
     downloadingIds = new Set([...downloadingIds, att.id])
     try {
@@ -65,7 +109,7 @@
         toasts.success($_('toast.attachmentSaved', { values: { filename: att.filename } }), [
           {
             label: $_('attachment.openFile'),
-            onClick: () => OpenFile(path)
+            onClick: () => handleOpenSavedFile(path, att.filename)
           },
           {
             label: $_('attachment.showInFolder'),
@@ -84,7 +128,9 @@
   async function handleOpen(att: messageModels.Attachment) {
     downloadingIds = new Set([...downloadingIds, att.id])
     try {
-      await OpenAttachment(att.id)
+      const { proceed, confirmedDangerous } = await confirmDangerousOpen(att.filename, att.filename)
+      if (!proceed) return
+      await OpenAttachment(att.id, confirmedDangerous)
     } catch (err) {
       console.error('Failed to open attachment:', err)
       toasts.error($_('toast.failedToOpenAttachment', { values: { filename: att.filename } }))
@@ -102,7 +148,7 @@
         toasts.success($_('toast.attachmentSaved', { values: { filename: att.filename } }), [
           {
             label: $_('attachment.openFile'),
-            onClick: () => OpenFile(path)
+            onClick: () => handleOpenSavedFile(path, att.filename)
           },
           {
             label: $_('attachment.showInFolder'),
@@ -122,7 +168,9 @@
     const key = att.filename
     downloadingIds = new Set([...downloadingIds, key])
     try {
-      await OpenEncryptedAttachment(messageId, att.filename)
+      const { proceed, confirmedDangerous } = await confirmDangerousOpen(att.filename, att.filename)
+      if (!proceed) return
+      await OpenEncryptedAttachment(messageId, att.filename, confirmedDangerous)
     } catch (err) {
       console.error('Failed to open encrypted attachment:', err)
       toasts.error($_('toast.failedToOpenAttachment', { values: { filename: att.filename } }))
@@ -309,3 +357,15 @@
     {/if}
   </div>
 {/if}
+
+<!-- Dangerous attachment confirmation: no program, script or installer
+     opens without the user confirming here first. -->
+<ConfirmDialog
+  bind:open={dangerousOpenConfirm.open}
+  title={dangerousOpenConfirm.title}
+  description={dangerousOpenConfirm.description}
+  confirmLabel={dangerousOpenConfirm.confirmLabel}
+  variant={dangerousOpenConfirm.variant}
+  onConfirm={dangerousOpenConfirm.handleConfirm}
+  onCancel={dangerousOpenConfirm.handleCancel}
+/>

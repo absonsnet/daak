@@ -1882,10 +1882,31 @@ func (v *ViewerApp) DownloadAttachment(attachmentID, savePath string) (string, e
 	return localPath, nil
 }
 
-// OpenAttachment downloads (if needed) and opens an attachment.
-func (v *ViewerApp) OpenAttachment(attachmentID string) error {
+// GetDangerousAttachmentType mirrors App: the canonical extension
+// when opening a file with this name needs confirmation first, else "".
+func (v *ViewerApp) GetDangerousAttachmentType(name string) string {
+	return email.DangerousAttachmentType(name)
+}
+
+// OpenAttachment downloads (if needed) and opens an attachment. A
+// dangerous type opens only when confirmedDangerous is true (the user
+// confirmed in the dialog); the check runs before the download.
+func (v *ViewerApp) OpenAttachment(attachmentID string, confirmedDangerous bool) error {
+	att, err := v.attachmentStore.Get(attachmentID)
+	if err != nil {
+		return fmt.Errorf("failed to get attachment: %w", err)
+	}
+	if att == nil {
+		return fmt.Errorf("attachment not found: %s", attachmentID)
+	}
+	if err := checkDangerousOpen(att.Filename, confirmedDangerous); err != nil {
+		return err
+	}
 	localPath, err := v.DownloadAttachment(attachmentID, "")
 	if err != nil {
+		return err
+	}
+	if err := checkDangerousOpen(localPath, confirmedDangerous); err != nil {
 		return err
 	}
 	return v.openFile(localPath)
@@ -1997,9 +2018,13 @@ func (v *ViewerApp) validateOpenPath(path string) error {
 	return fmt.Errorf("path %q is outside allowed directories", path)
 }
 
-// OpenFile opens a file with the system default application.
-func (v *ViewerApp) OpenFile(path string) error {
+// OpenFile opens a file with the system default application. Same
+// dangerous-type gate as App.OpenFile (post-save toast action).
+func (v *ViewerApp) OpenFile(path string, confirmedDangerous bool) error {
 	if err := v.validateOpenPath(path); err != nil {
+		return err
+	}
+	if err := checkDangerousOpen(path, confirmedDangerous); err != nil {
 		return err
 	}
 	return v.openFile(path)
@@ -2232,10 +2257,16 @@ func (v *ViewerApp) SaveEncryptedAttachmentAs(messageID, filename string) (strin
 }
 
 // OpenEncryptedAttachment decrypts an encrypted message, extracts and opens
-// an attachment.
-func (v *ViewerApp) OpenEncryptedAttachment(messageID, filename string) error {
+// an attachment. Same dangerous-type gate as OpenAttachment.
+func (v *ViewerApp) OpenEncryptedAttachment(messageID, filename string, confirmedDangerous bool) error {
+	if err := checkDangerousOpen(filename, confirmedDangerous); err != nil {
+		return err
+	}
 	localPath, err := v.DownloadEncryptedAttachment(messageID, filename, "")
 	if err != nil {
+		return err
+	}
+	if err := checkDangerousOpen(localPath, confirmedDangerous); err != nil {
 		return err
 	}
 	return v.openFile(localPath)

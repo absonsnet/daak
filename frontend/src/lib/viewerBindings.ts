@@ -219,17 +219,31 @@ export const SaveAttachmentAs = (attachmentId: string): Promise<string> =>
   call('SaveAttachmentAs', attachmentId)
 export const SaveAllAttachments = (messageId: string): Promise<string> =>
   call('SaveAllAttachments', messageId)
-export const OpenAttachment = (attachmentId: string): Promise<void> =>
-  call('OpenAttachment', attachmentId)
+// The backend classifies dangerous types (programs, scripts,
+// installers, ...) and refuses to open one unless confirmedDangerous
+// is true; the frontend sets that only after the user confirms in the
+// dialog. GetDangerousAttachmentType returns the type (".exe") to name
+// in that dialog, or "" when no confirmation is needed.
+export const GetDangerousAttachmentType = (name: string): Promise<string> =>
+  call('GetDangerousAttachmentType', name)
+export const OpenAttachment = (
+  attachmentId: string,
+  confirmedDangerous: boolean
+): Promise<void> => call('OpenAttachment', attachmentId, confirmedDangerous)
 export const SaveEncryptedAttachmentAs = (
   messageId: string,
   filename: string
 ): Promise<string> => call('SaveEncryptedAttachmentAs', messageId, filename)
 export const OpenEncryptedAttachment = (
   messageId: string,
-  filename: string
-): Promise<void> => call('OpenEncryptedAttachment', messageId, filename)
+  filename: string,
+  confirmedDangerous: boolean
+): Promise<void> =>
+  call('OpenEncryptedAttachment', messageId, filename, confirmedDangerous)
 export const SaveAllEncryptedAttachments = (messageId: string): Promise<string> =>
   call('SaveAllEncryptedAttachments', messageId)
-export const OpenFile = (path: string): Promise<void> => call('OpenFile', path)
+export const OpenFile = (
+  path: string,
+  confirmedDangerous: boolean
+): Promise<void> => call('OpenFile', path, confirmedDangerous)
 export const OpenFolder = (path: string): Promise<void> => call('OpenFolder', path)

@@ -136,11 +136,53 @@ func (a *App) DownloadAttachment(attachmentID, savePath string) (string, error) 
 	return localPath, nil
 }
 
-// OpenAttachment downloads (if needed) and opens an attachment with the default application
-func (a *App) OpenAttachment(attachmentID string) error {
+// GetDangerousAttachmentType returns the canonical extension (".exe")
+// when opening a file with this name needs the user's confirmation
+// first, or "" when it does not. The frontend asks before showing its
+// confirmation dialog; the open methods below enforce the same check
+// themselves, so no caller can open a dangerous type unconfirmed by
+// skipping the dialog.
+func (a *App) GetDangerousAttachmentType(name string) string {
+	return email.DangerousAttachmentType(name)
+}
+
+// checkDangerousOpen is the backend gate every attachment-open path
+// passes through: a dangerous type (program, script, installer, ...)
+// opens only when the user has confirmed that specific open. Saving a
+// file never passes through here — saving is not opening.
+func checkDangerousOpen(name string, confirmedDangerous bool) error {
+	ext := email.DangerousAttachmentType(name)
+	if ext == "" || confirmedDangerous {
+		return nil
+	}
+	return fmt.Errorf("opening %q needs confirmation first: it is a %s file, which can run code on this computer", name, ext)
+}
+
+// OpenAttachment downloads (if needed) and opens an attachment with the
+// default application. A dangerous type opens only when
+// confirmedDangerous is true, which the frontend sets after the user
+// confirms in the dialog; the check runs before the download, so an
+// unconfirmed dangerous attachment is not even written to disk.
+func (a *App) OpenAttachment(attachmentID string, confirmedDangerous bool) error {
+	att, err := a.attachmentStore.Get(attachmentID)
+	if err != nil {
+		return fmt.Errorf("failed to get attachment: %w", err)
+	}
+	if att == nil {
+		return fmt.Errorf("attachment not found: %s", attachmentID)
+	}
+	if err := checkDangerousOpen(att.Filename, confirmedDangerous); err != nil {
+		return err
+	}
+
 	// Download if not already downloaded
 	localPath, err := a.DownloadAttachment(attachmentID, "")
 	if err != nil {
+		return err
+	}
+	// The name on disk is what the OS acts on; check it too, in case
+	// sanitising changed the effective type.
+	if err := checkDangerousOpen(localPath, confirmedDangerous); err != nil {
 		return err
 	}
 
@@ -288,9 +330,15 @@ func (a *App) validateOpenPath(path string) error {
 	return fmt.Errorf("path %q is outside allowed directories", path)
 }
 
-// OpenFile opens a file with the system default application (exposed to frontend)
-func (a *App) OpenFile(path string) error {
+// OpenFile opens a file with the system default application (exposed to
+// frontend). This is the post-save toast's "Open File" action, so it is
+// an attachment open and passes the same dangerous-type gate: saving a
+// program was the user's choice, running it needs its own confirmation.
+func (a *App) OpenFile(path string, confirmedDangerous bool) error {
 	if err := a.validateOpenPath(path); err != nil {
+		return err
+	}
+	if err := checkDangerousOpen(path, confirmedDangerous); err != nil {
 		return err
 	}
 	return a.openFile(path)
@@ -589,10 +637,18 @@ func (a *App) SaveEncryptedAttachmentAs(messageID, filename string) (string, err
 	return a.DownloadEncryptedAttachment(messageID, filename, savePath)
 }
 
-// OpenEncryptedAttachment decrypts an encrypted message, extracts and opens an attachment.
-func (a *App) OpenEncryptedAttachment(messageID, filename string) error {
+// OpenEncryptedAttachment decrypts an encrypted message, extracts and
+// opens an attachment. Same dangerous-type gate as OpenAttachment,
+// checked before decrypting or writing anything to disk.
+func (a *App) OpenEncryptedAttachment(messageID, filename string, confirmedDangerous bool) error {
+	if err := checkDangerousOpen(filename, confirmedDangerous); err != nil {
+		return err
+	}
 	localPath, err := a.DownloadEncryptedAttachment(messageID, filename, "")
 	if err != nil {
+		return err
+	}
+	if err := checkDangerousOpen(localPath, confirmedDangerous); err != nil {
 		return err
 	}
 	return a.openFile(localPath)

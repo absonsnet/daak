@@ -1213,7 +1213,10 @@
     "flatpakOpenSecurityWarning": "There are security implications to granting such permission. Do not grant such permission without fully understanding what it does.",
     "flatpakOpenAlternative": "Alternatively, without any further configurations, you can click on \"Show in Folder\" instead to show the folder that the file is located in so that you can open it from there.",
     "flatpakSaveAllDescription": "Saving all attachments at once does not work properly in Flatpak without home directory access. For this feature to work, grant Daak access to your home directory by running the following in your terminal, then restart Daak:",
-    "flatpakSaveAllAlternative": "Alternatively, without any further configurations, you can save attachments one at a time — saving a single attachment works without extra permissions."
+    "flatpakSaveAllAlternative": "Alternatively, without any further configurations, you can save attachments one at a time — saving a single attachment works without extra permissions.",
+    "dangerousOpenTitle": "Open this attachment?",
+    "dangerousOpenDescription": "\"{filename}\" is a {type} file. Files of this type can run code on your computer, so only open it if you were expecting it and trust the sender.",
+    "dangerousOpenConfirm": "Open Anyway"
   },
   "aria": {
     "windowControls": "Window controls",
