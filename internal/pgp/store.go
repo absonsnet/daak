@@ -474,3 +474,25 @@ func (s *Store) SetEncryptPolicy(accountID, policy string) error {
 	)
 	return err
 }
+
+// ListKeyIDs returns the row IDs of an account's PGP keys. Account
+// removal enumerates IDs this way — rather than via ListKeys — so a
+// row whose other columns fail to scan cannot strand its private
+// key in the keyring.
+func (s *Store) ListKeyIDs(accountID string) ([]string, error) {
+	rows, err := s.db.Query("SELECT id FROM pgp_keys WHERE account_id = ?", accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

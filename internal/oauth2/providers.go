@@ -4,10 +4,13 @@ import "fmt"
 
 // ProviderConfig defines OAuth2 endpoints and settings for a provider
 type ProviderConfig struct {
-	Name             string   // Provider identifier: "google", "microsoft"
-	DisplayName      string   // Human-readable name
-	AuthURL          string   // Authorization endpoint
-	TokenURL         string   // Token exchange endpoint
+	Name          string // Provider identifier: "google", "microsoft"
+	DisplayName   string // Human-readable name
+	AuthURL       string // Authorization endpoint
+	TokenURL      string // Token exchange endpoint
+	RevocationURL string // RFC 7009 revocation endpoint; empty when the
+	//                         provider offers none (Microsoft — see
+	//                         RevocationURLForProvider in revoke.go)
 	Scopes           []string // Required OAuth scopes
 	ClientID         string   // OAuth client ID
 	ClientSecret     string   // OAuth client secret (may be empty for public clients)
@@ -30,12 +33,13 @@ type ProviderConfig struct {
 // GoogleProvider returns the OAuth2 configuration for Google/Gmail
 func GoogleProvider() ProviderConfig {
 	return ProviderConfig{
-		Name:        "google",
-		DisplayName: "Google",
-		AuthURL:     "https://accounts.google.com/o/oauth2/v2/auth",
-		TokenURL:    "https://oauth2.googleapis.com/token",
-		Issuers:     []string{"https://accounts.google.com", "accounts.google.com"},
-		JWKSURL:     "https://www.googleapis.com/oauth2/v3/certs",
+		Name:          "google",
+		DisplayName:   "Google",
+		AuthURL:       "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenURL:      "https://oauth2.googleapis.com/token",
+		RevocationURL: GoogleRevocationURL,
+		Issuers:       []string{"https://accounts.google.com", "accounts.google.com"},
+		JWKSURL:       "https://www.googleapis.com/oauth2/v3/certs",
 		Scopes: []string{
 			"https://mail.google.com/",                                // Full Gmail access (IMAP/SMTP)
 			"https://www.googleapis.com/auth/calendar",                // Calendar (extension reuses the linked account's grant — no separate calendar link)
@@ -77,12 +81,13 @@ func MicrosoftProvider() ProviderConfig {
 // GoogleContactsOnlyProvider returns OAuth2 config for contacts-only access (standalone contact sources)
 func GoogleContactsOnlyProvider() ProviderConfig {
 	return ProviderConfig{
-		Name:        "google-contacts",
-		DisplayName: "Google Contacts",
-		AuthURL:     "https://accounts.google.com/o/oauth2/v2/auth",
-		TokenURL:    "https://oauth2.googleapis.com/token",
-		Issuers:     []string{"https://accounts.google.com", "accounts.google.com"},
-		JWKSURL:     "https://www.googleapis.com/oauth2/v3/certs",
+		Name:          "google-contacts",
+		DisplayName:   "Google Contacts",
+		AuthURL:       "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenURL:      "https://oauth2.googleapis.com/token",
+		RevocationURL: GoogleRevocationURL,
+		Issuers:       []string{"https://accounts.google.com", "accounts.google.com"},
+		JWKSURL:       "https://www.googleapis.com/oauth2/v3/certs",
 		Scopes: []string{
 			"https://www.googleapis.com/auth/contacts.readonly", // Full contacts read access
 			"https://www.googleapis.com/auth/contacts",          // Contacts write access (save new recipients on send)
@@ -100,12 +105,13 @@ func GoogleContactsOnlyProvider() ProviderConfig {
 // extension and mail OAuth grants stay isolated.
 func GoogleCalendarProvider() ProviderConfig {
 	return ProviderConfig{
-		Name:        "google-calendar",
-		DisplayName: "Google Calendar",
-		AuthURL:     "https://accounts.google.com/o/oauth2/v2/auth",
-		TokenURL:    "https://oauth2.googleapis.com/token",
-		Issuers:     []string{"https://accounts.google.com", "accounts.google.com"},
-		JWKSURL:     "https://www.googleapis.com/oauth2/v3/certs",
+		Name:          "google-calendar",
+		DisplayName:   "Google Calendar",
+		AuthURL:       "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenURL:      "https://oauth2.googleapis.com/token",
+		RevocationURL: GoogleRevocationURL,
+		Issuers:       []string{"https://accounts.google.com", "accounts.google.com"},
+		JWKSURL:       "https://www.googleapis.com/oauth2/v3/certs",
 		Scopes: []string{
 			"https://www.googleapis.com/auth/calendar",       // Full Calendar API access (read + write)
 			"https://www.googleapis.com/auth/userinfo.email", // Get user's email address

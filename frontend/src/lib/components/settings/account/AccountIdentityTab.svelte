@@ -4,13 +4,14 @@
   import { Button } from '$lib/components/ui/button'
   import IdentityEditor from './IdentityEditor.svelte'
   import AccountDialog from '../AccountDialog.svelte'
+  import DeleteAccountDialog from '../DeleteAccountDialog.svelte'
   import { addToast } from '$lib/stores/toast'
   import { accountStore } from '$lib/stores/accounts.svelte'
   import { _ } from '$lib/i18n'
   // @ts-ignore - wailsjs path
   import { account } from '../../../../../wailsjs/go/models'
   // @ts-ignore - wailsjs path
-  import { GetIdentities, CreateIdentity, UpdateIdentity, DeleteIdentity, SetDefaultIdentity, AddMicrosoftSharedMailbox, GetMicrosoftSharedMailboxes, RemoveAccount } from '../../../../../wailsjs/go/app/App'
+  import { GetIdentities, CreateIdentity, UpdateIdentity, DeleteIdentity, SetDefaultIdentity, AddMicrosoftSharedMailbox, GetMicrosoftSharedMailboxes } from '../../../../../wailsjs/go/app/App'
   import { Input } from '$lib/components/ui/input'
   import { Label } from '$lib/components/ui/label'
   import * as Dialog from '$lib/components/ui/dialog'
@@ -40,6 +41,8 @@
   let addingSharedMailbox = $state(false)
   let showSharedMailboxEditor = $state(false)
   let editingSharedMailbox = $state<account.Account | null>(null)
+  let showDeleteSharedMailbox = $state(false)
+  let deletingSharedMailbox = $state<account.Account | null>(null)
 
   const isMicrosoft = $derived(
     editAccount?.authType === 'oauth2' &&
@@ -86,15 +89,17 @@
     }
   }
 
-  async function handleDeleteSharedMailbox(mailbox: account.Account) {
-    try {
-      await RemoveAccount(mailbox.id)
-      addToast({ type: 'success', message: $_('identity.sharedMailboxRemoved') })
-      await loadSharedMailboxes()
-    } catch (err) {
-      console.error('Failed to delete shared mailbox:', err)
-      addToast({ type: 'error', message: $_('identity.failedToDeleteSharedMailbox') })
-    }
+  // Deletion goes through the shared confirmation dialog: removing a
+  // shared mailbox permanently deletes its local keys and tokens, so
+  // it must never happen on a single click.
+  function handleDeleteSharedMailbox(mailbox: account.Account) {
+    deletingSharedMailbox = mailbox
+    showDeleteSharedMailbox = true
+  }
+
+  async function handleSharedMailboxDeleted() {
+    addToast({ type: 'success', message: $_('identity.sharedMailboxRemoved') })
+    await loadSharedMailboxes()
   }
 
   async function loadIdentities() {
@@ -416,6 +421,15 @@
   identity={editingIdentity}
   onSave={handleSaveIdentity}
   onClose={() => { showEditor = false; editingIdentity = null }}
+/>
+
+<!-- Shared Mailbox Delete Confirmation -->
+<DeleteAccountDialog
+  bind:open={showDeleteSharedMailbox}
+  account={deletingSharedMailbox}
+  sharedMailbox
+  onSuccess={handleSharedMailboxDeleted}
+  onClose={() => { showDeleteSharedMailbox = false; deletingSharedMailbox = null }}
 />
 
 <!-- Shared Mailbox Editor Dialog (reuses AccountDialog) -->

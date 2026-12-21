@@ -31,12 +31,17 @@ const customOAuthProviderKeyringPrefix = "oauth_custom_provider:"
 // CustomOAuthProvider is the JSON shape persisted per account. The field set mirrors the
 // parts of oauth2.ProviderConfig needed to resume auth-code and refresh flows.
 type CustomOAuthProvider struct {
-	AuthURL          string   `json:"auth_url"`
-	TokenURL         string   `json:"token_url"`
-	UserinfoEndpoint string   `json:"userinfo_endpoint"`
-	Scopes           []string `json:"scopes"`
-	ClientID         string   `json:"client_id"`
-	ClientSecret     string   `json:"client_secret"`
+	AuthURL  string `json:"auth_url"`
+	TokenURL string `json:"token_url"`
+	// RevocationEndpoint is the provider's RFC 7009 endpoint from its
+	// discovery document, when it publishes one. Used to revoke the
+	// grant when the account is removed. Empty for records stored
+	// before this field existed; removal then re-runs discovery.
+	RevocationEndpoint string   `json:"revocation_endpoint,omitempty"`
+	UserinfoEndpoint   string   `json:"userinfo_endpoint"`
+	Scopes             []string `json:"scopes"`
+	ClientID           string   `json:"client_id"`
+	ClientSecret       string   `json:"client_secret"`
 }
 
 // ensureCustomProvidersTable creates the fallback DB table if needed. Idempotent.

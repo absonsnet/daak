@@ -19,7 +19,6 @@ type OAuthTokens struct {
 	Scopes       []string  `json:"scopes"`       // Stored in DB
 }
 
-
 // IsExpired returns true if the access token has expired
 func (t *OAuthTokens) IsExpired() bool {
 	return time.Now().After(t.ExpiresAt)
@@ -160,12 +159,24 @@ func (s *Store) GetOAuthTokens(accountID string) (*OAuthTokens, error) {
 	return tokens, nil
 }
 
-// DeleteOAuthTokens removes all OAuth data for an account
+// DeleteOAuthTokens removes all OAuth data for an account: the legacy
+// mail keyring entries, every per-(account, client_config) extension
+// slot's keyring entries, the encrypted fallback columns and the
+// oauth_tokens metadata rows. Slot IDs must be enumerated before the
+// metadata rows go — afterwards there is no record of which keyring
+// entries belonged to the account, and extension tokens would linger
+// in the keyring after the account was removed.
 func (s *Store) DeleteOAuthTokens(accountID string) error {
+	slots, _ := s.ListOAuthTokenSlots(accountID)
+
 	// Delete from keyring
 	if s.keyringEnabled {
 		_ = keyringDelete(accountID+":access_token")
 		_ = keyringDelete(accountID+":refresh_token")
+		for _, slot := range slots {
+			_ = keyringDelete(accountID+":"+slot.ClientConfigID+":access_token")
+			_ = keyringDelete(accountID+":"+slot.ClientConfigID+":refresh_token")
+		}
 	}
 
 	// Clear encrypted fallback storage

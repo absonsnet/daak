@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -475,6 +476,14 @@ func (a *App) CompleteCustomOAuthAccountSetup(config account.AccountConfig) (*ac
 		Scopes:           provider.Scopes,
 		ClientID:         provider.ClientID,
 		ClientSecret:     provider.ClientSecret,
+	}
+	// Capture the revocation endpoint (when the provider publishes
+	// one) so account removal can revoke the grant later. Best-effort:
+	// removal re-runs discovery if this stays empty.
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), oauth2.RevocationTimeout)
+		customCfg.RevocationEndpoint = oauth2.DiscoverRevocationEndpoint(ctx, provider.AuthURL, provider.TokenURL)
+		cancel()
 	}
 	if err := a.credStore.SetCustomOAuthProvider(acc.ID, customCfg); err != nil {
 		log.Error().Err(err).Str("accountID", acc.ID).Msg("Failed to save custom OAuth provider, rolling back account creation")
