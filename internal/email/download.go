@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/absonsnet/daak/internal/message"
+	"github.com/absonsnet/daak/internal/platform"
 	gomessage "github.com/emersion/go-message"
 	msgcharset "github.com/emersion/go-message/charset"
 	"golang.org/x/text/encoding/htmlindex"
@@ -286,10 +287,15 @@ func messageSubdir(messageID string) string {
 // names already used in this batch (used) nor with a file already on
 // disk in dir ("" skips the disk check). "report.pdf" becomes
 // "report (2).pdf", then "report (3).pdf", and so on.
+//
+// The name is sanitised with SafeFilename first: it is sender-controlled,
+// and Save All joins it onto the folder the user picked, so a name like
+// "../../.bashrc" must never escape that folder or land as a hidden file.
 func DeduplicateFilename(dir, filename string, used map[string]bool) string {
 	if used == nil {
 		used = map[string]bool{}
 	}
+	filename = SafeFilename(filename)
 	candidate := filename
 	ext := filepath.Ext(filename)
 	base := filename[:len(filename)-len(ext)]
@@ -381,8 +387,10 @@ func (d *AttachmentDownloader) SaveAttachment(att *message.Attachment, content [
 			return "", fmt.Errorf("failed to create attachment directory: %w", err)
 		}
 
-		// Generate unique filename to avoid conflicts
-		safeName := filepath.Base(att.Filename)
+		// Generate unique filename to avoid conflicts. The name is
+		// sender-controlled: sanitise it so it stays inside this folder
+		// and never lands hidden or disguised.
+		safeName := SafeFilename(att.Filename)
 		savePath = filepath.Join(subDir, safeName)
 
 		// If file exists, append a number
@@ -402,6 +410,13 @@ func (d *AttachmentDownloader) SaveAttachment(att *message.Attachment, content [
 	if err := os.WriteFile(savePath, content, 0600); err != nil {
 		return "", fmt.Errorf("failed to write attachment: %w", err)
 	}
+
+	// Mark the file as downloaded (Windows Mark-of-the-Web, macOS
+	// quarantine) so SmartScreen/Gatekeeper treat it as network content.
+	// Best-effort: never fails the save. This is the one place every save
+	// path writes through — Save All, Save As, portal and the default
+	// attachments folder, plain and encrypted, main and detached viewer.
+	platform.MarkDownloaded(savePath)
 
 	return savePath, nil
 }

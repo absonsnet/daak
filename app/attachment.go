@@ -174,7 +174,7 @@ func (a *App) SaveAttachmentAs(attachmentID string) (string, error) {
 
 	// In Flatpak, use portal save dialog (Wails GTK dialog doesn't route through portal)
 	if platform.IsFlatpak() {
-		savePath, err := platform.PortalSaveFile("Save Attachment", att.Filename, defaultDir)
+		savePath, err := platform.PortalSaveFile("Save Attachment", email.SafeFilename(att.Filename), defaultDir)
 		if err != nil {
 			log.Error().Err(err).Msg("Failed to show portal save dialog")
 			return "", fmt.Errorf("failed to show save dialog: %w", err)
@@ -190,7 +190,7 @@ func (a *App) SaveAttachmentAs(attachmentID string) (string, error) {
 	// Native: use Wails dialog
 	savePath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
 		DefaultDirectory: defaultDir,
-		DefaultFilename:  att.Filename,
+		DefaultFilename:  email.SafeFilename(att.Filename),
 		Title:            "Save Attachment",
 	})
 	if err != nil {
@@ -561,7 +561,7 @@ func (a *App) SaveEncryptedAttachmentAs(messageID, filename string) (string, err
 
 	// In Flatpak, use portal save dialog (Wails GTK dialog doesn't route through portal)
 	if platform.IsFlatpak() {
-		savePath, err := platform.PortalSaveFile("Save Attachment", filename, defaultDir)
+		savePath, err := platform.PortalSaveFile("Save Attachment", email.SafeFilename(filename), defaultDir)
 		if err != nil {
 			return "", fmt.Errorf("failed to show save dialog: %w", err)
 		}
@@ -575,7 +575,7 @@ func (a *App) SaveEncryptedAttachmentAs(messageID, filename string) (string, err
 	// Native: use Wails dialog
 	savePath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
 		DefaultDirectory: defaultDir,
-		DefaultFilename:  filename,
+		DefaultFilename:  email.SafeFilename(filename),
 		Title:            "Save Attachment",
 	})
 	if err != nil {

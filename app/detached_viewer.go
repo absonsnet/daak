@@ -1911,7 +1911,7 @@ func (v *ViewerApp) SaveAttachmentAs(attachmentID string) (string, error) {
 	defaultDir := platform.DefaultSaveDir()
 
 	if platform.IsFlatpak() {
-		savePath, err := platform.PortalSaveFile("Save Attachment", att.Filename, defaultDir)
+		savePath, err := platform.PortalSaveFile("Save Attachment", email.SafeFilename(att.Filename), defaultDir)
 		if err != nil {
 			return "", fmt.Errorf("failed to show save dialog: %w", err)
 		}
@@ -1924,7 +1924,7 @@ func (v *ViewerApp) SaveAttachmentAs(attachmentID string) (string, error) {
 
 	savePath, err := wailsRuntime.SaveFileDialog(v.ctx, wailsRuntime.SaveDialogOptions{
 		DefaultDirectory: defaultDir,
-		DefaultFilename:  att.Filename,
+		DefaultFilename:  email.SafeFilename(att.Filename),
 		Title:            "Save Attachment",
 	})
 	if err != nil {
@@ -2209,7 +2209,7 @@ func (v *ViewerApp) SaveEncryptedAttachmentAs(messageID, filename string) (strin
 	defaultDir := platform.DefaultSaveDir()
 
 	if platform.IsFlatpak() {
-		savePath, err := platform.PortalSaveFile("Save Attachment", filename, defaultDir)
+		savePath, err := platform.PortalSaveFile("Save Attachment", email.SafeFilename(filename), defaultDir)
 		if err != nil {
 			return "", fmt.Errorf("failed to show save dialog: %w", err)
 		}
@@ -2222,7 +2222,7 @@ func (v *ViewerApp) SaveEncryptedAttachmentAs(messageID, filename string) (strin
 
 	savePath, err := wailsRuntime.SaveFileDialog(v.ctx, wailsRuntime.SaveDialogOptions{
 		DefaultDirectory: defaultDir,
-		DefaultFilename:  filename,
+		DefaultFilename:  email.SafeFilename(filename),
 		Title:            "Save Attachment",
 	})
 	if err != nil {
