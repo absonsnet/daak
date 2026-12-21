@@ -276,17 +276,67 @@ func (a *App) UpdateAccount(id string, config account.AccountConfig) (*account.A
 	return acc, nil
 }
 
-// RemoveAccount deletes an account and all its data
+// RemoveAccount deletes an account and all its data, revokes its
+// OAuth grants where the provider supports revocation, and deletes
+// its PGP/S/MIME private keys, extension tokens and credential-store
+// entries. Revocation is best-effort: removal completes even when
+// the provider is unreachable. See app/account_removal.go.
 func (a *App) RemoveAccount(id string) error {
+	return a.removeAccount(id, map[string]bool{})
+}
+
+// removeAccount is RemoveAccount with the set of account IDs being
+// removed in this operation, so a shared mailbox cascading from its
+// parent (whose tokens are a copy of the parent's grant) does not
+// revoke the grant separately, and duplicate-account detection does
+// not treat a fellow casualty as a surviving grant holder.
+func (a *App) removeAccount(id string, removing map[string]bool) error {
 	log := logging.WithComponent("app")
+	removing[id] = true
+
+	acc, err := a.accountStore.Get(id)
+	if err != nil {
+		log.Error().Err(err).Str("account_id", id).Msg("Failed to load account for removal")
+		return err
+	}
+	if acc == nil {
+		return account.ErrAccountNotFound
+	}
 
 	// Cascade: delete any shared mailboxes linked to this account
 	sharedMailboxes, _ := a.accountStore.ListBySharedMailboxParent(id)
 	for _, sm := range sharedMailboxes {
 		log.Info().Str("sharedID", sm.ID).Str("parentID", id).Msg("Cascade deleting shared mailbox")
-		if err := a.RemoveAccount(sm.ID); err != nil {
+		if err := a.removeAccount(sm.ID, removing); err != nil {
 			log.Warn().Err(err).Str("sharedID", sm.ID).Msg("Failed to cascade-delete shared mailbox")
 		}
+	}
+
+	// Capture grants and row-keyed secrets while the rows still
+	// exist; deleting the account destroys the only copies.
+	secrets := a.captureAccountSecrets(acc)
+
+	// Decide revocation before deletion: never revoke a grant that
+	// a surviving account still uses. A shared mailbox's tokens are
+	// a copy of its primary account's grant, so removing only the
+	// shared mailbox must not revoke it; when the primary itself is
+	// being removed, its own revocation covers the grant.
+	revoke := true
+	if acc.SharedMailboxParentID != "" && !removing[acc.SharedMailboxParentID] {
+		if parent, perr := a.accountStore.Get(acc.SharedMailboxParentID); perr == nil && parent != nil {
+			revoke = false
+			log.Info().Str("account_id", id).Str("parent_id", acc.SharedMailboxParentID).
+				Msg("Shared mailbox removal: primary account keeps its OAuth grant, not revoking")
+		}
+	} else if acc.SharedMailboxParentID != "" {
+		// Cascading from the primary: the primary's revocation
+		// covers this copy of the same grant.
+		revoke = false
+	}
+	if revoke && a.grantSharedWithRemainingAccount(acc, removing) {
+		revoke = false
+		log.Info().Str("account_id", id).
+			Msg("Another account uses the same provider grant; not revoking, deleting stored tokens only")
 	}
 
 	// Stop IDLE for this account
@@ -295,7 +345,9 @@ func (a *App) RemoveAccount(id string) error {
 	}
 
 	// Close any IMAP connections for this account
-	a.imapPool.CloseAccount(id)
+	if a.imapPool != nil {
+		a.imapPool.CloseAccount(id)
+	}
 
 	// Delete from database (cascades to folders, messages, etc.)
 	if err := a.accountStore.Delete(id); err != nil {
@@ -303,10 +355,12 @@ func (a *App) RemoveAccount(id string) error {
 		return err
 	}
 
-	// Delete credentials from credential store
-	if err := a.credStore.DeleteAllCredentials(id); err != nil {
-		log.Warn().Err(err).Str("account_id", id).Msg("Failed to delete credentials")
+	// Revoke grants best-effort, then delete the local secrets even
+	// if revocation failed or the provider was unreachable.
+	if revoke {
+		a.revokeCapturedGrants(acc, secrets.grants)
 	}
+	a.deleteCapturedSecrets(acc, secrets)
 
 	// Scale database connection pool after removing account
 	a.updateDBConnectionPool()

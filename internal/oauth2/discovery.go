@@ -17,6 +17,7 @@ import (
 type OIDCDiscovery struct {
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
+	RevocationEndpoint    string `json:"revocation_endpoint"`
 	UserinfoEndpoint      string `json:"userinfo_endpoint"`
 	Issuer                string `json:"issuer"`
 	JWKSURI               string `json:"jwks_uri"`

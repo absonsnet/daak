@@ -388,3 +388,25 @@ func (s *Store) ImportSenderCertFromFile(email string, certData []byte) error {
 
 	return s.CacheSenderCert(email, certPEM)
 }
+
+// ListCertificateIDs returns the row IDs of an account's S/MIME
+// certificates. Account removal enumerates IDs this way — rather
+// than via ListCertificates — so a row whose other columns fail to
+// scan cannot strand its private key in the keyring.
+func (s *Store) ListCertificateIDs(accountID string) ([]string, error) {
+	rows, err := s.db.Query("SELECT id FROM smime_certificates WHERE account_id = ?", accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

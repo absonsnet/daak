@@ -15,6 +15,9 @@
     onClose?: () => void
     /** Callback when account is successfully deleted */
     onSuccess?: () => void
+    /** True when deleting a shared mailbox: the primary account's
+     *  access is not revoked, so the warning text differs. */
+    sharedMailbox?: boolean
   }
 
   let {
@@ -22,6 +25,7 @@
     account: accountToDelete = null,
     onClose,
     onSuccess,
+    sharedMailbox = false,
   }: Props = $props()
 
   let deleting = $state(false)
@@ -67,7 +71,7 @@
       <AlertDialog.Description>
         {$_('account.deleteConfirm', { values: { name: accountToDelete?.name ?? '', email: accountToDelete?.email ?? '' } })}
         <br /><br />
-        {$_('account.deleteWarning')}
+        {sharedMailbox ? $_('account.deleteSharedMailboxWarning') : $_('account.deleteWarning')}
       </AlertDialog.Description>
     </AlertDialog.Header>
 
