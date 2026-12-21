@@ -197,3 +197,9 @@ export function Startup(arg1:context.Context):Promise<void>;
 export function StopQueueRunner():Promise<void>;
 
 export function UndoSend(arg1:string):Promise<app.UndoSendResult>;
+
+export function GetRecipientPGPKeyStatuses(arg1:Array<string>):Promise<Array<pgp.RecipientKeyStatus>>;
+
+export function TrustPGPKeyForAddress(arg1:string,arg2:string):Promise<void>;
+
+export function UntrustPGPKeyForAddress(arg1:string,arg2:string):Promise<void>;

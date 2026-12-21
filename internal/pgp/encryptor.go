@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
@@ -74,12 +75,25 @@ func (enc *Encryptor) EncryptMessage(accountID, fromEmail string, recipientEmail
 			return nil, fmt.Errorf("failed to look up recipient keys: %w", err)
 		}
 
-		// Check that all recipients have keys
-		var missing []string
+		// Check that all recipients have usable keys. A cached key
+		// belonging to a different address is not usable until the
+		// user trusts it for the recipient, and the error says so
+		// rather than claiming no key exists.
+		var missing, untrusted []string
 		for _, email := range recipientEmails {
-			if _, ok := recipientArmoreds[email]; !ok {
+			if _, ok := recipientArmoreds[email]; ok {
+				continue
+			}
+			status, _, statusErr := enc.store.bestRecipientKey(email)
+			if statusErr == nil && status.Status == RecipientKeyAddressMismatch {
+				untrusted = append(untrusted, fmt.Sprintf("%s (key belongs to %s)",
+					email, strings.Join(status.KeyEmails, ", ")))
+			} else {
 				missing = append(missing, email)
 			}
+		}
+		if len(untrusted) > 0 {
+			return nil, fmt.Errorf("PGP key not trusted for recipient: %s", strings.Join(untrusted, "; "))
 		}
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("no PGP key for: %v", missing)

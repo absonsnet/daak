@@ -1364,6 +1364,28 @@ func (c *ComposerApp) CheckRecipientPGPKeys(emails []string) (map[string]bool, e
 	return result, nil
 }
 
+// GetRecipientPGPKeyStatuses reports per recipient whether their cached
+// PGP key may be encrypted to, and when it may not, why (mirrors App).
+func (c *ComposerApp) GetRecipientPGPKeyStatuses(emails []string) ([]pgp.RecipientKeyStatus, error) {
+	statuses, err := c.pgpStore.RecipientKeyStatuses(emails)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check recipient PGP keys: %w", err)
+	}
+	return statuses, nil
+}
+
+// TrustPGPKeyForAddress records the user's explicit decision to trust
+// the key with this fingerprint for an address it does not carry
+// (mirrors App).
+func (c *ComposerApp) TrustPGPKeyForAddress(email, fingerprint string) error {
+	return c.pgpStore.TrustKeyForAddress(email, fingerprint)
+}
+
+// UntrustPGPKeyForAddress revokes a previous trust decision (mirrors App).
+func (c *ComposerApp) UntrustPGPKeyForAddress(email, fingerprint string) error {
+	return c.pgpStore.UntrustKeyForAddress(email, fingerprint)
+}
+
 // PickRecipientPGPKeyFile opens a file picker for PGP public key files.
 func (c *ComposerApp) PickRecipientPGPKeyFile() (string, error) {
 	path, err := wailsRuntime.OpenFileDialog(c.ctx, wailsRuntime.OpenDialogOptions{

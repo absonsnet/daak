@@ -119,6 +119,9 @@ export interface ComposerApi {
 
   /** Check which recipients have PGP public keys available */
   checkRecipientPGPKeys: (emails: string[]) => Promise<Record<string, boolean>>
+  getRecipientPGPKeyStatuses: (emails: string[]) => Promise<pgp.RecipientKeyStatus[]>
+  trustPGPKeyForAddress: (email: string, fingerprint: string) => Promise<void>
+  untrustPGPKeyForAddress: (email: string, fingerprint: string) => Promise<void>
 
   /** Open a file picker for recipient PGP public key files */
   pickRecipientPGPKeyFile: () => Promise<string>
@@ -366,6 +369,21 @@ export function createMainWindowApi(): ComposerApi {
     checkRecipientPGPKeys: async (emails: string[]) => {
       const { CheckRecipientPGPKeys } = await import('../../wailsjs/go/app/App.js')
       return CheckRecipientPGPKeys(emails)
+    },
+
+    getRecipientPGPKeyStatuses: async (emails: string[]) => {
+      const { GetRecipientPGPKeyStatuses } = await import('../../wailsjs/go/app/App.js')
+      return GetRecipientPGPKeyStatuses(emails)
+    },
+
+    trustPGPKeyForAddress: async (email: string, fingerprint: string) => {
+      const { TrustPGPKeyForAddress } = await import('../../wailsjs/go/app/App.js')
+      return TrustPGPKeyForAddress(email, fingerprint)
+    },
+
+    untrustPGPKeyForAddress: async (email: string, fingerprint: string) => {
+      const { UntrustPGPKeyForAddress } = await import('../../wailsjs/go/app/App.js')
+      return UntrustPGPKeyForAddress(email, fingerprint)
     },
 
     pickRecipientPGPKeyFile: async () => {
@@ -662,6 +680,21 @@ export function createComposerWindowApi(_accountId: string): ComposerApi {
     checkRecipientPGPKeys: async (emails: string[]) => {
       const { CheckRecipientPGPKeys } = await import('../../wailsjs/go/app/ComposerApp.js')
       return CheckRecipientPGPKeys(emails)
+    },
+
+    getRecipientPGPKeyStatuses: async (emails: string[]) => {
+      const { GetRecipientPGPKeyStatuses } = await import('../../wailsjs/go/app/ComposerApp.js')
+      return GetRecipientPGPKeyStatuses(emails)
+    },
+
+    trustPGPKeyForAddress: async (email: string, fingerprint: string) => {
+      const { TrustPGPKeyForAddress } = await import('../../wailsjs/go/app/ComposerApp.js')
+      return TrustPGPKeyForAddress(email, fingerprint)
+    },
+
+    untrustPGPKeyForAddress: async (email: string, fingerprint: string) => {
+      const { UntrustPGPKeyForAddress } = await import('../../wailsjs/go/app/ComposerApp.js')
+      return UntrustPGPKeyForAddress(email, fingerprint)
     },
 
     pickRecipientPGPKeyFile: async () => {

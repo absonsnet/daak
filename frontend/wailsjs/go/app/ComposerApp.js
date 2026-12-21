@@ -369,3 +369,15 @@ export function StopQueueRunner() {
 export function UndoSend(arg1) {
   return window['go']['app']['ComposerApp']['UndoSend'](arg1);
 }
+
+export function GetRecipientPGPKeyStatuses(arg1) {
+  return window['go']['app']['ComposerApp']['GetRecipientPGPKeyStatuses'](arg1);
+}
+
+export function TrustPGPKeyForAddress(arg1, arg2) {
+  return window['go']['app']['ComposerApp']['TrustPGPKeyForAddress'](arg1, arg2);
+}
+
+export function UntrustPGPKeyForAddress(arg1, arg2) {
+  return window['go']['app']['ComposerApp']['UntrustPGPKeyForAddress'](arg1, arg2);
+}

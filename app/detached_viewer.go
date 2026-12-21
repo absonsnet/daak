@@ -1763,7 +1763,7 @@ func (v *ViewerApp) ProcessPGPMessage(messageID string) (*PGPViewResult, error) 
 	var sigResult *pgp.SignatureResult
 	ct := extractContentType(innerBytes)
 	if pgp.IsPGPSigned(ct) {
-		sigResult, innerBytes = v.pgpVerifier.VerifyAndUnwrap(innerBytes)
+		sigResult, innerBytes = v.pgpVerifier.VerifyAndUnwrapForSender(innerBytes, msg.FromEmail)
 		if innerBytes == nil {
 			innerBytes = rawBody
 		}
@@ -1772,7 +1772,10 @@ func (v *ViewerApp) ProcessPGPMessage(messageID string) (*PGPViewResult, error) 
 	if sigResult != nil {
 		result.PGPStatus = string(sigResult.Status)
 		result.PGPSignerEmail = sigResult.SignerEmail
+		result.PGPSignerEmails = sigResult.SignerEmails
 		result.PGPSignerKeyID = sigResult.SignerKeyID
+		result.PGPSignerFingerprint = sigResult.SignerFingerprint
+		result.PGPFromEmail = sigResult.FromEmail
 	}
 
 	parsed := v.syncEngine.ParseDecryptedBody(innerBytes, messageID)
@@ -1782,6 +1785,17 @@ func (v *ViewerApp) ProcessPGPMessage(messageID string) (*PGPViewResult, error) 
 	result.Attachments = buildDecryptedAttachmentList(parsed.Attachments)
 
 	return result, nil
+}
+
+// TrustPGPKeyForAddress records the user's decision to trust a PGP
+// key, by fingerprint, for an address it does not carry (mirrors App).
+func (v *ViewerApp) TrustPGPKeyForAddress(email, fingerprint string) error {
+	return v.pgpStore.TrustKeyForAddress(email, fingerprint)
+}
+
+// UntrustPGPKeyForAddress revokes a previous trust decision (mirrors App).
+func (v *ViewerApp) UntrustPGPKeyForAddress(email, fingerprint string) error {
+	return v.pgpStore.UntrustKeyForAddress(email, fingerprint)
 }
 
 // findRecipientIdentityEmail returns the identity email that was a recipient

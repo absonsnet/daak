@@ -320,7 +320,14 @@ func (s *Store) senderKey(accountID, fromEmail string) (*Key, string, error) {
 	return nil, "", firstErr
 }
 
-// CacheSenderKey stores or updates a sender's public key from a signed message
+// CacheSenderKey stores or updates a public key filed under email:
+// the address it was looked up, imported, or seen signing for. The
+// key may carry different addresses in its user IDs; that is recorded
+// faithfully (the row is filed under email regardless) and judged at
+// use time -- encryption and signature display compare the key's own
+// addresses against the recipient/From and require an explicit trust
+// decision on mismatch. The same key may be filed under several
+// addresses, one row each; re-caching refreshes that row only.
 func (s *Store) CacheSenderKey(email, armoredPublicKey, source string) error {
 	entities, err := ParseArmoredKey(armoredPublicKey)
 	if err != nil {
@@ -338,9 +345,16 @@ func (s *Store) CacheSenderKey(email, armoredPublicKey, source string) error {
 			algorithm, key_size, created_at_key, expires_at_key, public_key_armored,
 			source, collected_at, last_seen_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(fingerprint) DO UPDATE SET
+		ON CONFLICT(email, fingerprint) DO UPDATE SET
+			key_id = excluded.key_id,
+			user_id = excluded.user_id,
+			algorithm = excluded.algorithm,
+			key_size = excluded.key_size,
+			created_at_key = excluded.created_at_key,
+			expires_at_key = excluded.expires_at_key,
+			public_key_armored = excluded.public_key_armored,
 			last_seen_at = excluded.last_seen_at`,
-		id, email, meta.KeyID, meta.Fingerprint, meta.UserID,
+		id, NormalizeAddress(email), meta.KeyID, normalizeFingerprint(meta.Fingerprint), meta.UserID,
 		meta.Algorithm, meta.KeySize, meta.CreatedAtKey, meta.ExpiresAtKey,
 		armoredPublicKey, source, now, now,
 	)
@@ -351,9 +365,10 @@ func (s *Store) CacheSenderKey(email, armoredPublicKey, source string) error {
 func (s *Store) GetSenderKeys(email string) ([]*SenderKey, error) {
 	rows, err := s.db.Query(`
 		SELECT id, email, key_id, fingerprint, user_id, algorithm, key_size,
-			created_at_key, expires_at_key, source, collected_at, last_seen_at
-		FROM pgp_sender_keys WHERE email = ?
-		ORDER BY last_seen_at DESC`, email,
+			created_at_key, expires_at_key, source, collected_at, last_seen_at,
+			public_key_armored
+		FROM pgp_sender_keys WHERE LOWER(email) = ?
+		ORDER BY last_seen_at DESC`, NormalizeAddress(email),
 	)
 	if err != nil {
 		return nil, err
@@ -367,7 +382,8 @@ func (s *Store) GetSenderKeys(email string) ([]*SenderKey, error) {
 func (s *Store) ListAllSenderKeys() ([]*SenderKey, error) {
 	rows, err := s.db.Query(`
 		SELECT id, email, key_id, fingerprint, user_id, algorithm, key_size,
-			created_at_key, expires_at_key, source, collected_at, last_seen_at
+			created_at_key, expires_at_key, source, collected_at, last_seen_at,
+			public_key_armored
 		FROM pgp_sender_keys
 		ORDER BY last_seen_at DESC`,
 	)
@@ -384,11 +400,12 @@ func (s *Store) scanSenderKeys(rows *sql.Rows) ([]*SenderKey, error) {
 	for rows.Next() {
 		sk := &SenderKey{}
 		var createdAtKey, expiresAtKey sql.NullTime
+		var armored string
 
 		if err := rows.Scan(
 			&sk.ID, &sk.Email, &sk.KeyID, &sk.Fingerprint, &sk.UserID,
 			&sk.Algorithm, &sk.KeySize, &createdAtKey, &expiresAtKey,
-			&sk.Source, &sk.CollectedAt, &sk.LastSeenAt,
+			&sk.Source, &sk.CollectedAt, &sk.LastSeenAt, &armored,
 		); err != nil {
 			return nil, err
 		}
@@ -400,15 +417,39 @@ func (s *Store) scanSenderKeys(rows *sql.Rows) ([]*SenderKey, error) {
 			sk.ExpiresAtKey = &expiresAtKey.Time
 		}
 
+		// The key's own addresses come from the stored key material,
+		// not the filing address, so rows cached before address
+		// checking existed are still judged by what the key carries.
+		if entities, parseErr := ParseArmoredKey(armored); parseErr == nil && len(entities) > 0 {
+			sk.Emails = KeyEmails(entities[0])
+		}
+		sk.AddressMismatch = !KeyMatchesAddress(sk.Emails, sk.Email)
+		sk.TrustedForAddress = sk.AddressMismatch &&
+			s.IsKeyTrustedForAddress(sk.Email, sk.Fingerprint)
+
 		keys = append(keys, sk)
 	}
 	return keys, rows.Err()
 }
 
-// DeleteSenderKey removes a cached sender key
+// DeleteSenderKey removes a cached sender key and revokes any trust
+// decision recorded for the address it was filed under, so re-adding
+// the same key later does not silently regain trust.
 func (s *Store) DeleteSenderKey(id string) error {
-	_, err := s.db.Exec("DELETE FROM pgp_sender_keys WHERE id = ?", id)
-	return err
+	var email, fingerprint string
+	err := s.db.QueryRow(
+		"SELECT email, fingerprint FROM pgp_sender_keys WHERE id = ?", id,
+	).Scan(&email, &fingerprint)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if _, err := s.db.Exec("DELETE FROM pgp_sender_keys WHERE id = ?", id); err != nil {
+		return err
+	}
+	if email != "" {
+		_ = s.UntrustKeyForAddress(email, fingerprint)
+	}
+	return nil
 }
 
 // GetSenderKeyArmored returns the armored public key for a sender key
@@ -418,31 +459,22 @@ func (s *Store) GetSenderKeyArmored(id string) (string, error) {
 	return armored, err
 }
 
-// GetSenderKeyArmoreds returns armored public keys for multiple email addresses (batch lookup for encryption).
-// Returns a map of email -> armoredPublicKey for emails that have a valid (non-expired) key.
+// GetSenderKeyArmoreds returns armored public keys for multiple email
+// addresses (batch lookup for encryption). Only keys that may be
+// encrypted to are returned: non-expired keys carrying the address,
+// or mismatched keys the user explicitly trusted for that address. A
+// key belonging to a different address is never returned silently.
 func (s *Store) GetSenderKeyArmoreds(emails []string) (map[string]string, error) {
 	result := make(map[string]string)
-	if len(emails) == 0 {
-		return result, nil
-	}
-
-	now := time.Now()
 	for _, email := range emails {
-		var armored string
-		var expiresAtKey sql.NullTime
-		err := s.db.QueryRow(`
-			SELECT public_key_armored, expires_at_key FROM pgp_sender_keys
-			WHERE LOWER(email) = LOWER(?) ORDER BY last_seen_at DESC LIMIT 1`, email,
-		).Scan(&armored, &expiresAtKey)
+		status, armored, err := s.bestRecipientKey(email)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		if expiresAtKey.Valid && now.After(expiresAtKey.Time) {
-			continue // Skip expired keys
+		if status.Status == RecipientKeyOK || status.Status == RecipientKeyTrustedMismatch {
+			result[email] = armored
 		}
-		result[email] = armored
 	}
-
 	return result, nil
 }
 

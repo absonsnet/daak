@@ -1913,3 +1913,19 @@ export function UpdateIdentity(arg1, arg2) {
 export function UpdateLocalFlags(arg1, arg2, arg3) {
   return window['go']['app']['App']['UpdateLocalFlags'](arg1, arg2, arg3);
 }
+
+export function GetRecipientPGPKeyStatuses(arg1) {
+  return window['go']['app']['App']['GetRecipientPGPKeyStatuses'](arg1);
+}
+
+export function TrustPGPKeyForAddress(arg1, arg2) {
+  return window['go']['app']['App']['TrustPGPKeyForAddress'](arg1, arg2);
+}
+
+export function UntrustPGPKeyForAddress(arg1, arg2) {
+  return window['go']['app']['App']['UntrustPGPKeyForAddress'](arg1, arg2);
+}
+
+export function ListPGPAddressTrusts() {
+  return window['go']['app']['App']['ListPGPAddressTrusts']();
+}

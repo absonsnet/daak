@@ -1089,3 +1089,88 @@ func TestMigrationV59_CertificateTrustHostScoped(t *testing.T) {
 		t.Fatal("duplicate (fingerprint, host) should be rejected")
 	}
 }
+
+// TestMigrationV60_PGPAddressTrust verifies the upgrade path for PGP
+// address-mismatch trust: a sender key cached before the migration
+// (filed under an address the key may not carry) is preserved with
+// its filing address and fingerprint normalised, no trust is granted
+// implicitly, the same key can afterwards be filed under a second
+// address, and a duplicate (email, fingerprint) pair is still
+// rejected.
+func TestMigrationV60_PGPAddressTrust(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	// Bring the database to the pre-60 schema, as an existing install has it.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS migrations (
+		version INTEGER PRIMARY KEY,
+		applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations {
+		if m.Version < 60 {
+			if err := db.applyMigration(m); err != nil {
+				t.Fatalf("apply migration %d: %v", m.Version, err)
+			}
+		}
+	}
+
+	// A key filed under Bob's address before address checking existed,
+	// with unnormalised filing address and fingerprint.
+	if _, err := db.Exec(
+		`INSERT INTO pgp_sender_keys (id, email, key_id, fingerprint, user_id, algorithm, public_key_armored, source)
+		 VALUES ('1', 'Bob@X.test', 'K1', 'abcd 1234', 'Alice <alice@x.test>', 'EdDSA', 'armored', 'wkd')`,
+	); err != nil {
+		t.Fatalf("insert legacy sender key: %v", err)
+	}
+	// Pre-60, the same key could not be filed under a second address.
+	if _, err := db.Exec(
+		`INSERT INTO pgp_sender_keys (id, email, key_id, fingerprint, user_id, algorithm, public_key_armored, source)
+		 VALUES ('2', 'alice@x.test', 'K1', 'abcd 1234', 'Alice <alice@x.test>', 'EdDSA', 'armored', 'message')`,
+	); err == nil {
+		t.Fatal("pre-60 schema should reject a second filing for one fingerprint")
+	}
+
+	if err := db.Migrate(); err != nil {
+		t.Fatalf("Migrate to 60: %v", err)
+	}
+
+	var email, fingerprint, armored string
+	if err := db.QueryRow(
+		`SELECT email, fingerprint, public_key_armored FROM pgp_sender_keys WHERE id = '1'`,
+	).Scan(&email, &fingerprint, &armored); err != nil {
+		t.Fatal(err)
+	}
+	if email != "bob@x.test" || fingerprint != "ABCD1234" || armored != "armored" {
+		t.Fatalf("legacy row = %q/%q/%q, want normalised bob@x.test/ABCD1234/armored", email, fingerprint, armored)
+	}
+
+	// No trust is granted by the migration itself.
+	var trusts int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pgp_address_trust`).Scan(&trusts); err != nil {
+		t.Fatal(err)
+	}
+	if trusts != 0 {
+		t.Fatalf("pgp_address_trust rows = %d, want 0 (no implicit trust)", trusts)
+	}
+
+	// The same key can now be filed under a second address...
+	if _, err := db.Exec(
+		`INSERT INTO pgp_sender_keys (id, email, key_id, fingerprint, user_id, algorithm, public_key_armored, source)
+		 VALUES ('2', 'alice@x.test', 'K1', 'ABCD1234', 'Alice <alice@x.test>', 'EdDSA', 'armored', 'message')`,
+	); err != nil {
+		t.Fatalf("second filing for same fingerprint should be allowed: %v", err)
+	}
+	// ...but not twice under the same address.
+	if _, err := db.Exec(
+		`INSERT INTO pgp_sender_keys (id, email, key_id, fingerprint, user_id, algorithm, public_key_armored, source)
+		 VALUES ('3', 'bob@x.test', 'K1', 'ABCD1234', 'Alice <alice@x.test>', 'EdDSA', 'armored', 'wkd')`,
+	); err == nil {
+		t.Fatal("duplicate (email, fingerprint) should be rejected")
+	}
+}

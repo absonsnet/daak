@@ -1800,4 +1800,62 @@ var migrations = []Migration{
 			ALTER TABLE trusted_certificates_new RENAME TO trusted_certificates;
 		`,
 	},
+	{
+		Version: 60,
+		SQL: `
+			-- PGP address mismatch warn-and-trust (upstream security
+			-- item 12). A cached sender/recipient key was filed under
+			-- whatever address it was looked up or imported for, with
+			-- no check that the key's own user IDs carry that address,
+			-- and UNIQUE(fingerprint) allowed only one filing per key.
+			-- The uniqueness becomes UNIQUE(email, fingerprint) via a
+			-- table swap so the same key can be filed under several
+			-- addresses and judged against each; existing rows are
+			-- carried across with the filing address and fingerprint
+			-- normalised the way the store normalises lookups
+			-- (lower-case address, upper-case fingerprint). No existing
+			-- key gains trust from this migration: pgp_address_trust
+			-- starts empty, so a mismatched key already cached needs an
+			-- explicit user decision before it is used for that
+			-- address. Nothing references pgp_sender_keys by foreign
+			-- key.
+			CREATE TABLE pgp_sender_keys_new (
+				id TEXT PRIMARY KEY,
+				email TEXT NOT NULL,
+				key_id TEXT NOT NULL,
+				fingerprint TEXT NOT NULL,
+				user_id TEXT NOT NULL,
+				algorithm TEXT NOT NULL,
+				key_size INTEGER,
+				created_at_key DATETIME,
+				expires_at_key DATETIME,
+				public_key_armored TEXT NOT NULL,
+				source TEXT NOT NULL DEFAULT 'message',
+				collected_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				UNIQUE(email, fingerprint)
+			);
+			INSERT INTO pgp_sender_keys_new (id, email, key_id, fingerprint, user_id,
+				algorithm, key_size, created_at_key, expires_at_key, public_key_armored,
+				source, collected_at, last_seen_at)
+			SELECT id, LOWER(TRIM(email)), key_id, UPPER(REPLACE(fingerprint, ' ', '')), user_id,
+				algorithm, key_size, created_at_key, expires_at_key, public_key_armored,
+				source, collected_at, last_seen_at
+			FROM pgp_sender_keys;
+			DROP TABLE pgp_sender_keys;
+			ALTER TABLE pgp_sender_keys_new RENAME TO pgp_sender_keys;
+			CREATE INDEX IF NOT EXISTS idx_pgp_sender_keys_email ON pgp_sender_keys(email);
+			CREATE INDEX IF NOT EXISTS idx_pgp_sender_keys_fingerprint ON pgp_sender_keys(fingerprint);
+
+			-- Explicit user decisions trusting a key, by fingerprint,
+			-- for one address it does not carry. Scoped to the pair,
+			-- revocable, never global.
+			CREATE TABLE IF NOT EXISTS pgp_address_trust (
+				email TEXT NOT NULL,
+				fingerprint TEXT NOT NULL,
+				trusted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				PRIMARY KEY (email, fingerprint)
+			);
+		`,
+	},
 }

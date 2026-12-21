@@ -3,7 +3,7 @@
   import Icon from '@iconify/svelte'
   // Viewer bindings: dispatches to App in the main window and to
   // ViewerApp in a detached popup window (see viewerBindings.ts).
-  import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, FetchMessageBody } from '$lib/viewerBindings'
+  import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, TrustPGPKeyForAddress, UntrustPGPKeyForAddress, FetchMessageBody } from '$lib/viewerBindings'
   import { MarkAsRead, MarkAsUnread, Star, Unstar, Archive, Trash, MarkAsSpam, MarkAsNotSpam, DeletePermanently, Undo, GetMessageReactions, SendReaction, RemoveOwnReaction, GetUnsubscribeStatuses, GetSpecialFolder } from '$lib/viewerBindings'
   import { runUnsubscribeFlow } from '$lib/unsubscribe'
   import { buildPrintDocument } from '$lib/printDocument'
@@ -102,7 +102,10 @@
     bodyText: string
     pgpStatus: string
     pgpSignerEmail: string
+    pgpSignerEmails?: string[]
     pgpSignerKeyId: string
+    pgpSignerFingerprint?: string
+    pgpFromEmail?: string
     pgpEncrypted: boolean
     inlineAttachments?: Record<string, string>
     attachments?: DecryptedAttachment[]
@@ -762,6 +765,29 @@
         next.delete(msg.id)
         pgpLoading = next
       })
+    }
+  }
+
+  // Warn-and-trust for a PGP signer whose key does not carry the From
+  // address: record (or revoke) trust for exactly that address and
+  // key, then re-verify this message so the banner updates. The
+  // trusted state stays visibly distinct from a clean verified
+  // signature.
+  async function setPGPKeyTrust(msg: messageModels.Message, trust: boolean) {
+    const result = pgpResults[msg.id]
+    const from = result?.pgpFromEmail || msg.fromEmail
+    const fingerprint = result?.pgpSignerFingerprint
+    if (!from || !fingerprint) return
+    try {
+      if (trust) {
+        await TrustPGPKeyForAddress(from, fingerprint)
+      } else {
+        await UntrustPGPKeyForAddress(from, fingerprint)
+      }
+      const updated = await ProcessPGPMessage(msg.id)
+      pgpResults = { ...pgpResults, [msg.id]: updated }
+    } catch (err) {
+      console.error('Failed to update PGP key trust:', err)
     }
   }
 
@@ -2171,6 +2197,20 @@
                         <div class="flex items-center gap-2 px-3 py-2 mb-4 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800 rounded-md text-sm text-green-700 dark:text-green-300">
                           <Icon icon="mdi:key-check" class="w-4 h-4 flex-shrink-0" />
                           <span>{$_('viewer.pgpSignedBy', { values: { email: pgpResults[msg.id]?.pgpSignerEmail || $_('viewer.unknown').toLowerCase() } })}</span>
+                        </div>
+                      {:else if pgpResults[msg.id]?.pgpStatus === 'address_mismatch'}
+                        <div class="flex items-center gap-2 px-3 py-2 mb-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-md text-sm text-amber-700 dark:text-amber-300">
+                          <Icon icon="mdi:key-alert" class="w-4 h-4 flex-shrink-0" />
+                          <span class="flex-1">{pgpResults[msg.id]?.pgpFromEmail ? $_('viewer.pgpAddressMismatch', { values: { signer: pgpResults[msg.id]?.pgpSignerEmail || $_('viewer.unknown').toLowerCase(), from: pgpResults[msg.id]?.pgpFromEmail } }) : $_('viewer.pgpAddressMismatchNoFrom', { values: { signer: pgpResults[msg.id]?.pgpSignerEmail || $_('viewer.unknown').toLowerCase() } })}</span>
+                          {#if pgpResults[msg.id]?.pgpFromEmail && pgpResults[msg.id]?.pgpSignerFingerprint}
+                            <button onclick={() => setPGPKeyTrust(msg, true)} class="px-2 py-0.5 rounded bg-amber-200 dark:bg-amber-800 hover:bg-amber-300 dark:hover:bg-amber-700 font-medium transition-colors flex-shrink-0">{$_('viewer.pgpTrustKeyForSender', { values: { from: pgpResults[msg.id]?.pgpFromEmail } })}</button>
+                          {/if}
+                        </div>
+                      {:else if pgpResults[msg.id]?.pgpStatus === 'signed_trusted_mismatch'}
+                        <div class="flex items-center gap-2 px-3 py-2 mb-4 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-md text-sm text-blue-700 dark:text-blue-300">
+                          <Icon icon="mdi:key-check" class="w-4 h-4 flex-shrink-0" />
+                          <span class="flex-1">{$_('viewer.pgpSignedTrustedMismatch', { values: { signer: pgpResults[msg.id]?.pgpSignerEmail || $_('viewer.unknown').toLowerCase(), from: pgpResults[msg.id]?.pgpFromEmail || msg.fromEmail } })}</span>
+                          <button onclick={() => setPGPKeyTrust(msg, false)} class="px-2 py-0.5 rounded hover:bg-blue-200 dark:hover:bg-blue-800 font-medium transition-colors flex-shrink-0">{$_('viewer.pgpUntrustKeyForSender', { values: { from: pgpResults[msg.id]?.pgpFromEmail || msg.fromEmail } })}</button>
                         </div>
                       {:else if pgpResults[msg.id]?.pgpStatus === 'unknown_key'}
                         <div class="flex items-center gap-2 px-3 py-2 mb-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-md text-sm text-amber-700 dark:text-amber-300">

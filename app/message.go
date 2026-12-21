@@ -344,14 +344,17 @@ func extractContentType(raw []byte) string {
 
 // PGPViewResult holds the on-view PGP processing result for the frontend
 type PGPViewResult struct {
-	BodyHTML          string                `json:"bodyHtml"`
-	BodyText          string                `json:"bodyText"`
-	PGPStatus         string                `json:"pgpStatus"`
-	PGPSignerEmail    string                `json:"pgpSignerEmail"`
-	PGPSignerKeyID    string                `json:"pgpSignerKeyId"`
-	PGPEncrypted      bool                  `json:"pgpEncrypted"`
-	InlineAttachments map[string]string     `json:"inlineAttachments,omitempty"` // contentID → dataURL
-	Attachments       []DecryptedAttachment `json:"attachments,omitempty"`       // metadata for attachment list
+	BodyHTML             string                `json:"bodyHtml"`
+	BodyText             string                `json:"bodyText"`
+	PGPStatus            string                `json:"pgpStatus"`
+	PGPSignerEmail       string                `json:"pgpSignerEmail"`
+	PGPSignerEmails      []string              `json:"pgpSignerEmails,omitempty"`
+	PGPSignerKeyID       string                `json:"pgpSignerKeyId"`
+	PGPSignerFingerprint string                `json:"pgpSignerFingerprint,omitempty"`
+	PGPFromEmail         string                `json:"pgpFromEmail,omitempty"`
+	PGPEncrypted         bool                  `json:"pgpEncrypted"`
+	InlineAttachments    map[string]string     `json:"inlineAttachments,omitempty"` // contentID → dataURL
+	Attachments          []DecryptedAttachment `json:"attachments,omitempty"`       // metadata for attachment list
 }
 
 // ProcessPGPMessage decrypts and/or verifies a PGP message on-view.
@@ -403,7 +406,7 @@ func (a *App) ProcessPGPMessage(messageID string) (*PGPViewResult, error) {
 	var sigResult *pgp.SignatureResult
 	ct := extractContentType(innerBytes)
 	if pgp.IsPGPSigned(ct) {
-		sigResult, innerBytes = a.pgpVerifier.VerifyAndUnwrap(innerBytes)
+		sigResult, innerBytes = a.pgpVerifier.VerifyAndUnwrapForSender(innerBytes, msg.FromEmail)
 		if innerBytes == nil {
 			// Verification unwrap failed, use the encrypted content as-is
 			innerBytes = rawBody
@@ -414,7 +417,10 @@ func (a *App) ProcessPGPMessage(messageID string) (*PGPViewResult, error) {
 	if sigResult != nil {
 		result.PGPStatus = string(sigResult.Status)
 		result.PGPSignerEmail = sigResult.SignerEmail
+		result.PGPSignerEmails = sigResult.SignerEmails
 		result.PGPSignerKeyID = sigResult.SignerKeyID
+		result.PGPSignerFingerprint = sigResult.SignerFingerprint
+		result.PGPFromEmail = sigResult.FromEmail
 	}
 
 	// Step 4: Parse the final body using the sync engine's parser (includes attachments)
