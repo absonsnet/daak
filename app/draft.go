@@ -107,7 +107,10 @@ func resolveAttachmentContent(attachments []smtp.Attachment) ([]smtp.Attachment,
 }
 
 // encryptDraftBody encrypts the draft body to self if encryption is enabled.
-// Handles S/MIME and PGP (mutually exclusive). Falls back to unencrypted on failure.
+// Handles S/MIME and PGP (mutually exclusive). Fails closed: when encryption
+// was requested and encrypt-to-self fails, it returns an error and the caller
+// must not persist the draft at all — saving it unencrypted would store
+// plaintext the user explicitly asked to keep encrypted.
 func (ops *draftOps) encryptDraftBody(accountID, fromEmail string, msg smtp.ComposeMessage) (*encryptResult, error) {
 	log := logging.WithComponent("draft")
 
@@ -134,10 +137,13 @@ func (ops *draftOps) encryptDraftBody(accountID, fromEmail string, msg smtp.Comp
 			return nil, fmt.Errorf("failed to serialize draft body: %w", jsonErr)
 		}
 
+		if ops.smimeEncryptor == nil {
+			return nil, fmt.Errorf("draft encryption failed: S/MIME encryptor not available")
+		}
 		enc, encErr := ops.smimeEncryptor.EncryptBytes(accountID, fromEmail, jsonBytes)
 		if encErr != nil {
-			log.Warn().Err(encErr).Msg("Failed to encrypt draft body, saving unencrypted")
-			break
+			log.Error().Err(encErr).Msg("Failed to encrypt draft body, refusing to save unencrypted")
+			return nil, fmt.Errorf("draft encryption failed: %w", encErr)
 		}
 		result.encrypted = true
 		result.encryptedBody = enc
@@ -152,10 +158,13 @@ func (ops *draftOps) encryptDraftBody(accountID, fromEmail string, msg smtp.Comp
 			return nil, fmt.Errorf("failed to serialize draft body: %w", jsonErr)
 		}
 
+		if ops.pgpEncryptor == nil {
+			return nil, fmt.Errorf("draft encryption failed: PGP encryptor not available")
+		}
 		enc, encErr := ops.pgpEncryptor.EncryptBytes(accountID, fromEmail, jsonBytes)
 		if encErr != nil {
-			log.Warn().Err(encErr).Msg("Failed to PGP encrypt draft body, saving unencrypted")
-			break
+			log.Error().Err(encErr).Msg("Failed to PGP encrypt draft body, refusing to save unencrypted")
+			return nil, fmt.Errorf("draft encryption failed: %w", encErr)
 		}
 		result.pgpEncrypted = true
 		result.pgpEncryptedBody = enc
@@ -286,6 +295,18 @@ func (ops *draftOps) deleteDraftCore(ctx context.Context, d *draft.Draft) (*fold
 func (ops *draftOps) syncToIMAP(ctx context.Context, localDraft *draft.Draft, msg smtp.ComposeMessage, emitStatus syncStatusEmitter) *folder.Folder {
 	log := logging.WithComponent("draft")
 
+	// Fail closed: encryption was requested for this draft but the stored
+	// draft is not encrypted, so appending msg would put plaintext in the
+	// IMAP Drafts folder. encryptDraftBody already refuses to save such a
+	// draft; this guard keeps the IMAP leg safe on its own.
+	if (msg.EncryptMessage || msg.PGPEncryptMessage) && !localDraft.Encrypted && !localDraft.PGPEncrypted {
+		err := fmt.Errorf("draft encryption failed: draft was not stored encrypted, refusing to sync unencrypted")
+		log.Error().Err(err).Str("draftID", localDraft.ID).Msg("Refusing IMAP draft sync")
+		_ = ops.draftStore.UpdateSyncStatus(localDraft.ID, draft.SyncStatusFailed, 0, "", err.Error())
+		emitStatus(draft.SyncStatusFailed, 0, err.Error())
+		return nil
+	}
+
 	// Find the Drafts folder for this account
 	draftsFolder, err := ops.getSpecialFolder(localDraft.AccountID, folder.TypeDrafts)
 	if err != nil || draftsFolder == nil {
@@ -307,14 +328,9 @@ func (ops *draftOps) syncToIMAP(ctx context.Context, localDraft *draft.Draft, ms
 
 	conn := poolConn.Client()
 
-	// Delete old IMAP draft if it exists
-	if localDraft.IMAPUID > 0 && localDraft.FolderID != "" {
-		if _, err := conn.SelectMailbox(ctx, draftsFolder.Path); err == nil {
-			if err := conn.DeleteMessageByUID(goImap.UID(localDraft.IMAPUID)); err != nil {
-				log.Warn().Err(err).Uint32("uid", localDraft.IMAPUID).Msg("Failed to delete old draft from IMAP")
-			}
-		}
-	}
+	// Build, sign and encrypt the replacement before deleting the old
+	// IMAP draft below: if encryption fails, the previously synced
+	// (encrypted) draft must stay on the server untouched.
 
 	// Build RFC822 message
 	rawMsg, err := msg.ToRFC822()
@@ -350,8 +366,9 @@ func (ops *draftOps) syncToIMAP(ctx context.Context, localDraft *draft.Draft, ms
 		encryptedMsg, encErr := ops.smimeEncryptor.EncryptMessageToSelf(localDraft.AccountID, fromEmail, rawMsg)
 		if encErr != nil {
 			log.Error().Err(encErr).Msg("Failed to encrypt draft for IMAP sync")
-			_ = ops.draftStore.UpdateSyncStatus(localDraft.ID, draft.SyncStatusFailed, 0, "", encErr.Error())
-			emitStatus(draft.SyncStatusFailed, 0, encErr.Error())
+			syncErr := fmt.Errorf("draft encryption failed: %w", encErr)
+			_ = ops.draftStore.UpdateSyncStatus(localDraft.ID, draft.SyncStatusFailed, 0, "", syncErr.Error())
+			emitStatus(draft.SyncStatusFailed, 0, syncErr.Error())
 			return nil
 		}
 		rawMsg = encryptedMsg
@@ -374,8 +391,9 @@ func (ops *draftOps) syncToIMAP(ctx context.Context, localDraft *draft.Draft, ms
 		encryptedMsg, encErr := ops.pgpEncryptor.EncryptMessageToSelf(localDraft.AccountID, fromEmail, rawMsg)
 		if encErr != nil {
 			log.Error().Err(encErr).Msg("Failed to PGP encrypt draft for IMAP sync")
-			_ = ops.draftStore.UpdateSyncStatus(localDraft.ID, draft.SyncStatusFailed, 0, "", encErr.Error())
-			emitStatus(draft.SyncStatusFailed, 0, encErr.Error())
+			syncErr := fmt.Errorf("draft encryption failed: %w", encErr)
+			_ = ops.draftStore.UpdateSyncStatus(localDraft.ID, draft.SyncStatusFailed, 0, "", syncErr.Error())
+			emitStatus(draft.SyncStatusFailed, 0, syncErr.Error())
 			return nil
 		}
 		rawMsg = encryptedMsg
@@ -386,6 +404,17 @@ func (ops *draftOps) syncToIMAP(ctx context.Context, localDraft *draft.Draft, ms
 	if d, _ := ops.draftStore.Get(localDraft.ID); d == nil {
 		log.Debug().Str("draftID", localDraft.ID).Msg("Draft deleted during sync, skipping IMAP append")
 		return nil
+	}
+
+	// Delete old IMAP draft if it exists. Only now, once the encrypted
+	// replacement is ready to append, so an encryption failure above
+	// leaves the previously synced draft in place.
+	if localDraft.IMAPUID > 0 && localDraft.FolderID != "" {
+		if _, err := conn.SelectMailbox(ctx, draftsFolder.Path); err == nil {
+			if err := conn.DeleteMessageByUID(goImap.UID(localDraft.IMAPUID)); err != nil {
+				log.Warn().Err(err).Uint32("uid", localDraft.IMAPUID).Msg("Failed to delete old draft from IMAP")
+			}
+		}
 	}
 
 	// Check if cancelled before the irreversible IMAP append
