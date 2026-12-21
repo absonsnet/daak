@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from '@iconify/svelte'
-  import { BrowserOpenURL } from '../../../../wailsjs/runtime/runtime'
   import { GetInlineAttachments, AddImageAllowlist, OpenURL } from '$lib/viewerBindings'
+  import { normalisedExternalUrl } from '$lib/externalLink'
   import { getCached, setCache } from '../../stores/inlineAttachmentCache'
   import { isImageAllowedSync, refreshImageAllowlist } from '$lib/stores/imageAllowlist.svelte'
   import { setFocusedPane, focusPreviousPane, focusNextPane } from '$lib/stores/keyboard.svelte'
@@ -246,7 +246,12 @@
         }
         if (e.data?.type === 'request-print-html') {
           var clone = document.body.cloneNode(true);
-          clone.querySelectorAll('script').forEach(function(s){ s.remove(); });
+          // Strip anything that could load or navigate when the clone is
+          // printed: scripts, embedded frames/objects, stylesheet links,
+          // meta refresh and base. Inline styles and <style> elements stay
+          // so the printed layout matches the viewed one; the print
+          // document's CSP blocks any remote load they still reference.
+          clone.querySelectorAll('script, iframe, frame, object, embed, link, meta, base').forEach(function(s){ s.remove(); });
           window.parent.postMessage({ type: 'print-html', html: clone.innerHTML }, '*');
         }
       });
@@ -396,8 +401,8 @@ ${processedHtml}
   // Handle a clicked link URL — routes mailto: to composer, others to system browser.
   // Used by both the iframe message handler and the plain text div click handler.
   function handleLinkClick(url: string) {
-    if (url.startsWith('mailto:')) {
-      const emailAddress = url.replace('mailto:', '').split('?')[0]
+    if (url.toLowerCase().startsWith('mailto:')) {
+      const emailAddress = url.slice('mailto:'.length).split('?')[0]
       if (onCompose) {
         onCompose(emailAddress)
         return
@@ -406,31 +411,24 @@ ${processedHtml}
     safeOpenURL(url)
   }
 
-  // Helper function to safely open URLs
-  // Uses our custom OpenURL backend function which properly handles shell escaping
+  // Opens a link through the backend opener only. The backend enforces
+  // the http/https/mailto allowlist; a refusal (disallowed scheme, or the
+  // system handler failing) is surfaced to the user. There is no fallback
+  // to the webview runtime's browser opener — that would route around
+  // the allowlist for exactly the URLs it exists to stop.
   async function safeOpenURL(url: string) {
-    console.log('[EmailBody] Opening URL:', url)
-
-    // Validate URL format first
+    const normalised = normalisedExternalUrl(url)
+    if (!normalised) {
+      console.warn('[EmailBody] Refusing to open link with disallowed scheme:', url)
+      toasts.error($_('toast.linkOpenFailed'))
+      return
+    }
     try {
-      new URL(url) // Validate it's a proper URL
-
-      // Use our backend OpenURL function which properly handles shell escaping
-      try {
-        await OpenURL(url)
-        toasts.info($_('toast.linkOpened'))
-      } catch (err) {
-        console.error('[EmailBody] OpenURL failed:', err)
-        // Fallback to direct BrowserOpenURL
-        try {
-          BrowserOpenURL(url)
-          toasts.info($_('toast.linkOpened'))
-        } catch (err2) {
-          console.error('[EmailBody] BrowserOpenURL also failed:', err2)
-        }
-      }
-    } catch (e) {
-      console.error('[EmailBody] Invalid URL:', url, e)
+      await OpenURL(normalised)
+      toasts.info($_('toast.linkOpened'))
+    } catch (err) {
+      console.error('[EmailBody] OpenURL failed:', err)
+      toasts.error($_('toast.linkOpenFailed'))
     }
   }
 
@@ -514,27 +512,31 @@ ${processedHtml}
   // WITHOUT allow-same-origin, so its DOM isn't readable from here — instead we
   // ask the iframe's own script (over the existing postMessage channel) to hand
   // back its rendered body, with images exactly as displayed (inline resolved,
-  // remote in their loaded/blocked state, so printing fires no trackers). Falls
-  // back to the plain-text render when there's no iframe.
-  export function getPrintableHtml(): Promise<string> {
+  // remote in their loaded/blocked state). remoteImagesBlocked reports whether
+  // this message's remote images are still blocked, so the print document's
+  // CSP can keep them blocked (see printDocument.ts). Falls back to the
+  // plain-text render when there's no iframe.
+  export function getPrintableHtml(): Promise<{ html: string; remoteImagesBlocked: boolean }> {
+    const remoteImagesBlocked = hasRemoteImages && imagesBlocked
     const win = iframeElement?.contentWindow
     if (!win) {
-      return Promise.resolve(bodyText ? `<div style="white-space:pre-wrap">${linkifyText(bodyText)}</div>` : '')
+      const html = bodyText ? `<div style="white-space:pre-wrap">${linkifyText(bodyText)}</div>` : ''
+      return Promise.resolve({ html, remoteImagesBlocked })
     }
-    return new Promise<string>((resolve) => {
+    return new Promise((resolve) => {
       let settled = false
       const onMsg = (ev: MessageEvent) => {
         if (ev.source !== win || ev.data?.type !== 'print-html') return
         settled = true
         window.removeEventListener('message', onMsg)
-        resolve(ev.data.html || '')
+        resolve({ html: ev.data.html || '', remoteImagesBlocked })
       }
       window.addEventListener('message', onMsg)
       win.postMessage({ type: 'request-print-html' }, '*')
       setTimeout(() => {
         if (settled) return
         window.removeEventListener('message', onMsg)
-        resolve('')
+        resolve({ html: '', remoteImagesBlocked })
       }, 1500)
     })
   }

@@ -6,6 +6,7 @@
   import { GetConversation, GetReadReceiptResponsePolicy, SendReadReceipt, IgnoreReadReceipt, GetMarkAsReadDelay, GetMessageSource, ProcessSMIMEMessage, ProcessPGPMessage, FetchMessageBody } from '$lib/viewerBindings'
   import { MarkAsRead, MarkAsUnread, Star, Unstar, Archive, Trash, MarkAsSpam, MarkAsNotSpam, DeletePermanently, Undo, GetMessageReactions, SendReaction, RemoveOwnReaction, GetUnsubscribeStatuses, GetSpecialFolder } from '$lib/viewerBindings'
   import { runUnsubscribeFlow } from '$lib/unsubscribe'
+  import { buildPrintDocument } from '$lib/printDocument'
   // @ts-ignore - wailsjs path
   import { EventsOn } from '../../../../wailsjs/runtime/runtime'
   // @ts-ignore - wailsjs path
@@ -110,7 +111,7 @@
   // State
   let conversation = $state<messageModels.Conversation | null>(null)
   // Per-message EmailBody refs, used to pull each rendered body for printing.
-  let emailBodyRefs: Record<string, { getPrintableHtml(): Promise<string> }> = {}
+  let emailBodyRefs: Record<string, { getPrintableHtml(): Promise<{ html: string; remoteImagesBlocked: boolean }> }> = {}
   let loading = $state(false)
   let error = $state<string | null>(null)
 
@@ -1296,24 +1297,21 @@
     return `<section class="msg">${header}<div class="body">${bodyHtml}</div></section>`
   }
 
-  function printDocument(subject: string, blocks: string[]) {
-    const doc = `<!DOCTYPE html><html><head><meta charset="utf-8">
-      <style>
-        body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #000; background: #fff; margin: 0; padding: 0; font-size: 12px; line-height: 1.45; }
-        h1 { font-size: 15px; margin: 0 0 14px; }
-        .msg { margin-bottom: 20px; }
-        .msg + .msg { border-top: 2px solid #ddd; padding-top: 14px; }
-        .hdr { border-collapse: collapse; margin-bottom: 10px; font-size: 11px; }
-        .hdr td { vertical-align: top; padding: 1px 0; }
-        .hdr td.lbl { color: #555; font-weight: 600; padding-right: 12px; white-space: nowrap; }
-        .body { font-size: 12px; }
-        .body img { max-width: 100%; height: auto; }
-        @page { margin: 14mm; }
-      </style></head>
-      <body><h1>${escapeHtmlText(subject)}</h1>${blocks.join('')}</body></html>`
+  function printDocument(subject: string, blocks: string[], allowRemoteImages: boolean) {
+    // The document carries a CSP that blocks remote loads (see
+    // printDocument.ts), so printing cannot fire trackers or stylesheet
+    // loads that viewing blocked.
+    const doc = buildPrintDocument(subject, blocks, allowRemoteImages)
 
     const frame = document.createElement('iframe')
     frame.setAttribute('aria-hidden', 'true')
+    // Sandboxed: no scripts, forms, popups or top navigation from the
+    // untrusted message HTML. allow-same-origin + allow-modals are the
+    // minimum for the parent to reach contentWindow and call print()
+    // (an opaque-origin frame hides print(), and print counts as a modal
+    // dialog); without allow-scripts the same-origin access cannot be
+    // exercised by the printed content itself.
+    frame.setAttribute('sandbox', 'allow-same-origin allow-modals')
     frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;'
     frame.srcdoc = doc
     frame.onload = () => {
@@ -1339,16 +1337,23 @@
       return
     }
     const blocks: string[] = []
+    // Remote images may print only when every printed message had them
+    // loaded while viewing; one still-blocked message keeps the whole
+    // print document remote-free.
+    let allowRemoteImages = true
     for (const m of msgs) {
-      let body: string
+      let body = ''
       try {
-        body = await emailBodyRefs[m.id].getPrintableHtml()
+        const printable = await emailBodyRefs[m.id].getPrintableHtml()
+        body = printable.html
+        if (printable.remoteImagesBlocked) allowRemoteImages = false
       } catch {
         body = ''
+        allowRemoteImages = false
       }
       blocks.push(buildPrintBlock(m, body))
     }
-    printDocument(conversation?.subject ?? '', blocks)
+    printDocument(conversation?.subject ?? '', blocks, allowRemoteImages)
   }
 
   // Read receipt handling

@@ -8,6 +8,9 @@
   import { contactsView, deleteLocalContact } from '$extensions/contacts/frontend/stores/contactsView.svelte'
   import { contactSourcesStore } from '$extensions/contacts/frontend/stores/contactSources.svelte'
   import { toasts } from '$lib/stores/toast'
+  import { normalisedExternalUrl } from '$lib/externalLink'
+  // @ts-ignore - wailsjs bindings
+  import { OpenURL } from '$wailsjs/go/app/App'
   // @ts-ignore - wailsjs bindings
   import type { v1 } from '$wailsjs/go/models'
 
@@ -53,6 +56,21 @@
       toasts.success($_('contacts.toast.emailCopied', { values: { email } }))
     } catch {
       toasts.error($_('contacts.toast.emailCopyFailed'))
+    }
+  }
+
+  // Contact URLs come from synced address books, so they are untrusted:
+  // only http/https/mailto values are presented as links, and clicks go
+  // through the backend opener (which enforces the same allowlist).
+  // Anything else renders as plain text — visible, but never clickable.
+  async function openContactUrl(raw: string) {
+    const url = normalisedExternalUrl(raw)
+    if (!url) return
+    try {
+      await OpenURL(url)
+    } catch (err) {
+      console.error('Failed to open contact URL:', err)
+      toasts.error($_('toast.linkOpenFailed'))
     }
   }
 
@@ -225,7 +243,15 @@
           <dd class="m-0 break-words text-foreground">
             {#each contact.urls as u (u.url + (u.type ?? ''))}
               <div class="flex items-baseline gap-2">
-                <a href={u.url} target="_blank" rel="noopener noreferrer" class="text-primary hover:underline">{u.url}</a>
+                {#if normalisedExternalUrl(u.url)}
+                  <button
+                    type="button"
+                    class="text-primary hover:underline text-left break-all"
+                    onclick={() => openContactUrl(u.url)}
+                  >{u.url}</button>
+                {:else}
+                  <span class="break-all">{u.url}</span>
+                {/if}
                 {#if u.type}
                   <span class="text-xs text-muted-foreground uppercase">{u.type}</span>
                 {/if}
