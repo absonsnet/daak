@@ -92,13 +92,22 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 // Chain (outer→inner): XMLFix → method-preserving redirect → auth/base. The
 // redirect transport sits outside auth so a replayed hop re-enters
 // Basic/Digest/Bearer injection.
+//
+// CheckRedirect carries the credential redirect policy (redirect.go):
+// because auth injection happens inside the transport chain, the stdlib's
+// header stripping cannot protect credentials on its own. Every DAV
+// client in Daak is built here (directly, or via NewBasicDigestHTTPClient
+// / NewBearerHTTPClient / NewHTTPClient), including CardDAV, CalDAV,
+// discovery and account-add autodiscovery, and clients that rewrap an
+// auth broker transport.
 func NewWebDAVClient(base http.RoundTripper, timeout time.Duration) *http.Client {
 	if base == nil {
 		base = defaultBaseTransport()
 	}
 	return &http.Client{
-		Timeout:   timeout,
-		Transport: NewXMLFixTransport(&redirectTransport{base: base}),
+		Timeout:       timeout,
+		Transport:     NewXMLFixTransport(&redirectTransport{base: base}),
+		CheckRedirect: checkRedirect,
 	}
 }
 
@@ -114,6 +123,13 @@ func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.base
 	if base == nil {
 		base = defaultBaseTransport()
+	}
+	if CredentialsSuppressed(req.Context()) {
+		// Redirect policy stripped credentials for this hop; do not
+		// re-inject them (see redirect.go).
+		cloned := req.Clone(req.Context())
+		cloned.Header.Del("Authorization")
+		return base.RoundTrip(cloned)
 	}
 	if existing := req.Header.Get("Authorization"); strings.TrimSpace(existing) != "" {
 		return base.RoundTrip(req)

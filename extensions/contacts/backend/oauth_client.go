@@ -7,6 +7,7 @@ import (
 
 	"github.com/absonsnet/daak/internal/carddav"
 	coreapi "github.com/absonsnet/daak/internal/core/api/v1"
+	"github.com/absonsnet/daak/internal/kit/davutil"
 )
 
 // cardDAVWriteScope is the nominal scope passed when building a bearer client for an
@@ -85,6 +86,24 @@ type refreshingBearerTransport struct {
 }
 
 func (t *refreshingBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if davutil.CredentialsSuppressed(req.Context()) {
+		// The DAV redirect policy stripped credentials for this hop
+		// (cross-domain or downgrade redirect — see
+		// internal/kit/davutil/redirect.go). Send the request
+		// unauthenticated: no token injection and no refresh-and-retry
+		// answering a 401 from the new origin.
+		cloned := req.Clone(req.Context())
+		if cloned.Header == nil {
+			cloned.Header = make(http.Header)
+		}
+		cloned.Header.Del("Authorization")
+		base := t.base
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		return base.RoundTrip(cloned)
+	}
+
 	resp, err := t.do(req, t.token)
 	if err != nil {
 		return nil, err

@@ -79,6 +79,14 @@ func (t *basicDigestTransport) RoundTrip(req *http.Request) (*http.Response, err
 	if base == nil {
 		base = defaultBaseTransport()
 	}
+	if CredentialsSuppressed(req.Context()) {
+		// Redirect policy stripped credentials for this hop; send the
+		// request unauthenticated and do not answer any Basic/Digest
+		// challenge from the new origin (see redirect.go).
+		cloned := req.Clone(req.Context())
+		cloned.Header.Del("Authorization")
+		return base.RoundTrip(cloned)
+	}
 	// Respect an Authorization header the caller set themselves (mirrors
 	// bearerTransport).
 	if req.Header.Get("Authorization") != "" {

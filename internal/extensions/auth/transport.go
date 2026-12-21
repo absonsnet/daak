@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/absonsnet/daak/internal/credentials"
+	"github.com/absonsnet/daak/internal/kit/davutil"
 	"github.com/absonsnet/daak/internal/oauth2"
 )
 
@@ -37,6 +38,24 @@ type bearerRefreshTransport struct {
 
 // RoundTrip implements http.RoundTripper.
 func (t *bearerRefreshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if davutil.CredentialsSuppressed(req.Context()) {
+		// The DAV redirect policy stripped credentials for this hop
+		// (cross-domain or downgrade redirect — see
+		// internal/kit/davutil/redirect.go). Send the request
+		// unauthenticated: no token injection and no refresh-and-retry
+		// answering a 401 from the new origin.
+		cloned := req.Clone(req.Context())
+		if cloned.Header == nil {
+			cloned.Header = make(http.Header)
+		}
+		cloned.Header.Del("Authorization")
+		base := t.base
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		return base.RoundTrip(cloned)
+	}
+
 	tokens, err := t.credStore.GetOAuthTokensForClientConfig(t.accountID, t.clientConfigID)
 	if err != nil {
 		return nil, fmt.Errorf("auth broker: read tokens: %w", err)
