@@ -201,6 +201,11 @@ func (c *Client) Connect() error {
 		}
 
 		c.client = imapclient.New(wrappedConn, options)
+
+	default:
+		// Fail closed: an unrecognised security setting must never leave a
+		// nil client (panic at WaitGreeting) or fall back to plaintext.
+		return fmt.Errorf("unsupported IMAP security setting %q; refusing to connect", c.config.Security)
 	}
 
 	// Wait for server greeting
