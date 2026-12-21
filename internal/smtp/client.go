@@ -125,6 +125,15 @@ func (c *Client) Connect() error {
 	}
 
 	switch c.config.Security {
+	case SecurityTLS, SecurityStartTLS, SecurityNone:
+		// Recognised settings, handled below.
+	default:
+		// Fail closed: an unrecognised value must never fall through to
+		// a plaintext connection the user did not choose.
+		return fmt.Errorf("unsupported SMTP security setting %q; refusing to connect", c.config.Security)
+	}
+
+	switch c.config.Security {
 	case SecurityTLS:
 		// Connect with TLS directly (port 465).
 		// Wrap with deadlineConn BEFORE TLS so tls.Conn is the outer layer.
@@ -168,17 +177,25 @@ func (c *Client) Connect() error {
 		return fmt.Errorf("failed to create SMTP client: %w", err)
 	}
 
-	// Upgrade to TLS if using STARTTLS
+	// Upgrade to TLS if using STARTTLS. The account requires encryption,
+	// so a server that does not offer STARTTLS — or an upgrade that
+	// fails — is a hard error: continuing would send credentials and
+	// mail in plaintext, which is exactly what the setting exists to
+	// prevent. Only an explicit SecurityNone choice may proceed
+	// unencrypted. The client is cleared on failure so a caller that
+	// ignores this error still cannot authenticate or send.
 	if c.config.Security == SecurityStartTLS {
-		if ok, _ := c.client.Extension("STARTTLS"); ok {
-			if err := c.client.StartTLS(tlsConfig); err != nil {
-				c.client.Close()
-				return fmt.Errorf("failed to upgrade to TLS: %w", err)
-			}
-			c.log.Debug().Msg("Upgraded connection to TLS via STARTTLS")
-		} else {
-			c.log.Warn().Msg("STARTTLS not supported by server")
+		if ok, _ := c.client.Extension("STARTTLS"); !ok {
+			c.client.Close()
+			c.client = nil
+			return fmt.Errorf("the server does not offer STARTTLS, so Daak will not continue without encryption; check the account's outgoing security setting")
 		}
+		if err := c.client.StartTLS(tlsConfig); err != nil {
+			c.client.Close()
+			c.client = nil
+			return fmt.Errorf("STARTTLS upgrade failed, so Daak will not continue without encryption: %w", err)
+		}
+		c.log.Debug().Msg("Upgraded connection to TLS via STARTTLS")
 	}
 
 	c.log.Info().
