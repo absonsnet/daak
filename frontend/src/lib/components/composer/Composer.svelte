@@ -203,6 +203,14 @@
   // Draft auto-save state
   let currentDraftId = $state<string | null>(null)
   let saveStatus = $state<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  // Why the last draft save failed ('' when it did not). Drives the
+  // specific status label — an encryption failure must read as such,
+  // not as a generic save error, because the draft was deliberately
+  // not stored at all rather than stored unencrypted.
+  let lastSaveError = $state('')
+  // Toast once per failure episode: autosave retries on every edit,
+  // so toasting each failure would spam. Reset on the next success.
+  let saveErrorToastShown = false
 
   // Initialize currentDraftId from prop (runs once on mount)
   $effect(() => {
@@ -335,7 +343,11 @@
   })
   let draftStatusLabel = $derived.by(() => {
     if (saveStatus === 'saving') return (encryptMessage || pgpEncryptMessage) ? $_('composer.encrypting') : $_('composer.saving')
-    if (saveStatus === 'error') return $_('composer.saveFailed')
+    if (saveStatus === 'error') {
+      return lastSaveError.includes('draft encryption failed')
+        ? $_('composer.draftEncryptionFailedShort')
+        : $_('composer.saveFailed')
+    }
     if (saveStatus !== 'saved' || !lastSavedAt) return ''
     if (encryptMessage || pgpEncryptMessage) {
       switch (syncStatus) {
@@ -766,18 +778,26 @@
   let discarding = false
   let savingComplete: Promise<void> = Promise.resolve()
 
-  // Actually save the draft
-  async function saveDraft() {
-    if (discarding) return
-    if (!hasContent()) return
+  // Actually save the draft. Returns true when the current content is
+  // safely stored (or there is nothing to store), false when the save
+  // failed — callers that would close the composer must check this so
+  // a failed save never silently throws the text away.
+  async function saveDraft(): Promise<boolean> {
+    if (discarding) return true
+    if (!hasContent()) return true
 
-    // If a save is already in flight, skip — next edit will trigger a fresh save
-    if (isSaving) return
+    // If a save is already in flight, wait for it, then re-check: the
+    // content may have changed (or that save may have failed) while
+    // it ran, and a close must not slip past either.
+    if (isSaving) {
+      await savingComplete
+      return saveDraft()
+    }
 
     // Check again for content changes before saving
     const currentHash = getContentHash()
     if (currentHash === lastContent && currentDraftId) {
-      return  // No changes since last save
+      return true  // No changes since last save
     }
 
     let resolveSaving: () => void
@@ -791,11 +811,29 @@
       currentDraftId = result.id
       lastContent = currentHash
       saveStatus = 'saved'
+      lastSaveError = ''
+      saveErrorToastShown = false
       syncStatus = result.syncStatus as 'pending' | 'synced' | 'failed'
       lastSavedAt = new Date()
+      return true
     } catch (err) {
+      // The backend fails closed: when encryption was requested and
+      // failed, nothing was stored. Keep lastContent untouched so
+      // the next edit (or a manual retry) saves again, and never
+      // mark the draft saved.
       console.error('Failed to save draft:', err)
       saveStatus = 'error'
+      lastSaveError = err instanceof Error ? err.message : String(err)
+      if (!saveErrorToastShown) {
+        saveErrorToastShown = true
+        addToast({
+          type: 'error',
+          message: lastSaveError.includes('draft encryption failed')
+            ? $_('composer.draftEncryptionFailed')
+            : $_('composer.saveFailed'),
+        })
+      }
+      return false
     } finally {
       isSaving = false
       resolveSaving!()
@@ -1460,7 +1498,9 @@
           ? $_('composer.alreadyQueuedForSend')
           : message.includes('could not be notified')
             ? $_('composer.queuedButToastUnavailable')
-            : $_('composer.failedToSend'),
+            : message.includes('draft encryption failed')
+              ? $_('composer.draftEncryptionFailed')
+              : $_('composer.failedToSend'),
       })
     } finally {
       sending = false
@@ -1518,19 +1558,20 @@
     onClose?.()
   }
 
-  // Save & Close: Save current content as draft, then close
+  // Save & Close: Save current content as draft, then close. If the
+  // save fails (e.g. draft encryption failed and the backend stored
+  // nothing), stay open with the text intact — closing here would
+  // silently lose it. saveDraft already toasted the reason.
   async function handleSaveAndClose() {
     closeLoading = 'save'
-    try {
-      if (hasContent()) {
-        await saveDraft()
-      }
-    } catch (err) {
-      console.error('Failed to save draft:', err)
-      // Still close even if save fails
+    const saved = await saveDraft()
+    closeLoading = null
+    if (!saved) {
+      showCloseConfirm = false
+      onCloseHandled?.()
+      return
     }
     showCloseConfirm = false
-    closeLoading = null
     onCloseHandled?.()
     onClose?.()
   }
@@ -1568,9 +1609,18 @@
       onClose?.()
     } catch (err) {
       console.error('Failed to pop out composer:', err)
+      const message = err instanceof Error ? err.message : String(err)
+      if (message.includes('draft encryption failed')) {
+        // Nothing was stored; keep the persistent status label honest
+        // as well as toasting, and stay in this composer.
+        saveStatus = 'error'
+        lastSaveError = message
+      }
       addToast({
         type: 'error',
-        message: $_('composer.failedToOpenComposer'),
+        message: message.includes('draft encryption failed')
+          ? $_('composer.draftEncryptionFailed')
+          : $_('composer.failedToOpenComposer'),
       })
       poppingOut = false
     }
