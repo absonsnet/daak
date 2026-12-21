@@ -2,10 +2,7 @@ package app
 
 import (
 	"fmt"
-	"strings"
 
-	"github.com/absonsnet/daak/internal/account"
-	"github.com/absonsnet/daak/internal/certificate"
 	"github.com/absonsnet/daak/internal/logging"
 	"github.com/absonsnet/daak/internal/platform"
 	"github.com/absonsnet/daak/internal/settings"
@@ -615,51 +612,17 @@ func (a *App) SendReadReceipt(accountID, messageID string) error {
 		return fmt.Errorf("failed to build MDN: %w", err)
 	}
 
-	// Create SMTP config
-	smtpConfig := smtp.ClientConfig{
-		Host:          acc.SMTPHost,
-		Port:          acc.SMTPPort,
-		Username:      acc.Username,
-		Security:      smtp.SecurityType(acc.SMTPSecurity),
-		AuthMechanism: string(acc.EffectiveSMTPAuthMechanism()),
-		TLSConfig:     certificate.BuildTLSConfig(acc.SMTPHost, a.certStore),
+	// The envelope recipient is the single validated address from the
+	// receipt request, never the raw sender-controlled header.
+	recipientEmail, err := smtp.MDNRecipient(msg.ReadReceiptTo)
+	if err != nil {
+		return err
 	}
 
-	// Handle authentication based on auth type
-	if acc.AuthType == account.AuthOAuth2 {
-		// Get valid OAuth token (refreshing if needed)
-		tokens, err := a.getValidOAuthToken(accountID)
-		if err != nil {
-			return fmt.Errorf("failed to get OAuth token: %w", err)
-		}
-		smtpConfig.AuthType = smtp.AuthTypeOAuth2
-		smtpConfig.AccessToken = tokens.AccessToken
-	} else {
-		// Default to password authentication
-		password, err := a.credStore.GetPassword(accountID)
-		if err != nil {
-			return fmt.Errorf("failed to get password: %w", err)
-		}
-		smtpConfig.AuthType = smtp.AuthTypePassword
-		smtpConfig.Password = password
-	}
-
-	// Create SMTP client and connect
-	client := smtp.NewClient(smtpConfig)
-	if err := client.Connect(); err != nil {
-		return fmt.Errorf("failed to connect to SMTP: %w", err)
-	}
-	defer client.Close()
-
-	if err := client.Login(); err != nil {
-		return fmt.Errorf("failed to authenticate to SMTP: %w", err)
-	}
-
-	// Extract recipient email
-	recipientEmail := extractEmailFromHeader(msg.ReadReceiptTo)
-
-	// Send the MDN
-	if err := client.SendMail(fromEmail, []string{recipientEmail}, mdnBytes); err != nil {
+	// Send through the shared compose path so the receipt authenticates
+	// exactly like a normal send — separate SMTP credentials and the
+	// shared-mailbox parent username are honoured, not the IMAP login.
+	if err := a.composeOps.sendRawMessage(a.ctx, accountID, fromEmail, []string{recipientEmail}, mdnBytes); err != nil {
 		log.Error().Err(err).Str("from", fromEmail).Str("to", recipientEmail).Msg("Failed to send read receipt MDN")
 		return fmt.Errorf("failed to send read receipt: %w", err)
 	}
@@ -691,20 +654,4 @@ func (a *App) IgnoreReadReceipt(accountID, messageID string) error {
 		Msg("Read receipt ignored")
 
 	return nil
-}
-
-// extractEmailFromHeader extracts the email address from a header value
-// e.g., "John Doe <john@example.com>" -> "john@example.com"
-func extractEmailFromHeader(header string) string {
-	header = strings.TrimSpace(header)
-
-	// Check if it's in "Name <email>" format
-	if start := strings.Index(header, "<"); start != -1 {
-		if end := strings.Index(header, ">"); end > start {
-			return header[start+1 : end]
-		}
-	}
-
-	// Otherwise, assume it's just an email address
-	return header
 }
