@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
+	"time"
 
 	"github.com/absonsnet/daak/internal/credentials"
 	"github.com/rs/zerolog"
@@ -30,16 +31,12 @@ func NewEncryptor(store *Store, credStore *credentials.Store, log zerolog.Logger
 // Used for encrypting draft body data at rest.
 // fromEmail selects the certificate matching the sender identity; falls back to the account default.
 func (enc *Encryptor) EncryptBytes(accountID, fromEmail string, data []byte) ([]byte, error) {
-	// Get sender's own certificate (identity-specific, then default)
-	_, certPEM, err := enc.store.GetCertificateByEmail(accountID, fromEmail)
+	// Sender's own certificate (identity-specific, then default);
+	// it must be inside its validity window or encryption fails
+	// closed instead of encrypting to an expired certificate.
+	_, certPEM, err := enc.store.senderCertificate(accountID, fromEmail)
 	if err != nil {
-		return nil, fmt.Errorf("failed to look up certificate for %s: %w", fromEmail, err)
-	}
-	if certPEM == "" {
-		_, certPEM, err = enc.store.GetDefaultCertificate(accountID)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("no default certificate for account: %w", err)
+		return nil, err
 	}
 
 	senderCert, err := parseCertificateFromPEM(certPEM)
@@ -60,16 +57,12 @@ func (enc *Encryptor) EncryptBytes(accountID, fromEmail string, data []byte) ([]
 // Used for encrypting draft messages before syncing to IMAP.
 // fromEmail selects the certificate matching the sender identity; falls back to the account default.
 func (enc *Encryptor) EncryptMessageToSelf(accountID, fromEmail string, rawMsg []byte) ([]byte, error) {
-	// Get sender's own certificate (identity-specific, then default)
-	_, certPEM, err := enc.store.GetCertificateByEmail(accountID, fromEmail)
+	// Sender's own certificate (identity-specific, then default);
+	// it must be inside its validity window or encryption fails
+	// closed instead of encrypting to an expired certificate.
+	_, certPEM, err := enc.store.senderCertificate(accountID, fromEmail)
 	if err != nil {
-		return nil, fmt.Errorf("failed to look up certificate for %s: %w", fromEmail, err)
-	}
-	if certPEM == "" {
-		_, certPEM, err = enc.store.GetDefaultCertificate(accountID)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("no default certificate for account: %w", err)
+		return nil, err
 	}
 
 	senderCert, err := parseCertificateFromPEM(certPEM)
@@ -161,28 +154,35 @@ func (enc *Encryptor) EncryptMessage(accountID, fromEmail string, recipientEmail
 		return nil, fmt.Errorf("no certificate for: %v", missing)
 	}
 
-	// Parse all recipient x509 certs
+	// Parse all recipient x509 certs, rejecting any outside its
+	// validity window: encrypting to an expired certificate would
+	// send mail the recipient may no longer be able to decrypt.
 	var recipientCerts []*x509.Certificate
-	for _, pemData := range certPEMs {
-		cert, parseErr := parseCertificateFromPEM(pemData)
+	for _, email := range recipientEmails {
+		cert, parseErr := parseCertificateFromPEM(certPEMs[email])
 		if parseErr != nil {
-			return nil, fmt.Errorf("failed to parse recipient certificate: %w", parseErr)
+			return nil, fmt.Errorf("failed to parse recipient certificate for %s: %w", email, parseErr)
+		}
+		if validityErr := certificateValidityError(cert, time.Now()); validityErr != nil {
+			return nil, fmt.Errorf("recipient certificate for %s: %w", email, validityErr)
 		}
 		recipientCerts = append(recipientCerts, cert)
 	}
 
-	// Include sender's own certificate so they can decrypt their own sent mail
-	// Try identity-specific cert first, fall back to account default
-	senderCert, senderPEM, _ := enc.store.GetCertificateByEmail(accountID, fromEmail)
-	if senderCert == nil {
-		senderCert, senderPEM, _ = enc.store.GetDefaultCertificate(accountID)
+	// Include sender's own certificate so they can decrypt their own
+	// sent mail. It is required, not optional: without a usable
+	// certificate of their own the sender could not read the Sent
+	// copy, and the composer's encryption option is gated on having
+	// one — fail closed rather than encrypt to recipients only.
+	_, senderPEM, err := enc.store.senderCertificate(accountID, fromEmail)
+	if err != nil {
+		return nil, err
 	}
-	if senderCert != nil {
-		ownCert, parseErr := parseCertificateFromPEM(senderPEM)
-		if parseErr == nil {
-			recipientCerts = append(recipientCerts, ownCert)
-		}
+	ownCert, parseErr := parseCertificateFromPEM(senderPEM)
+	if parseErr != nil {
+		return nil, fmt.Errorf("failed to parse sender certificate: %w", parseErr)
 	}
+	recipientCerts = append(recipientCerts, ownCert)
 
 	// Split the raw message into headers and body
 	headerEnd := bytes.Index(rawMsg, []byte("\r\n\r\n"))

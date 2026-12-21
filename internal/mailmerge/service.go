@@ -135,7 +135,16 @@ func (s *Service) SigningInfo(accountID, fromEmail string) SigningInfo {
 	}
 	kind := s.deps.MessageSigner.SigningKind(accountID, fromEmail)
 	if kind == "" {
-		return SigningInfo{Available: false, Reason: "no S/MIME certificate or PGP key is configured for this account"}
+		// DefaultSign is still reported: an "always" sign policy (or a
+		// saved signing choice) must default the dialog's signing on
+		// so the run pre-flight fails closed, never silently send
+		// unsigned because no identity is usable (upstream #539
+		// item 5).
+		return SigningInfo{
+			Available:   false,
+			Reason:      "no usable S/MIME certificate or PGP key is configured for this account",
+			DefaultSign: s.deps.MessageSigner.DefaultSign(accountID, fromEmail),
+		}
 	}
 	return SigningInfo{
 		Available:   true,

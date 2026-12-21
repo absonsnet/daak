@@ -35,16 +35,12 @@ func NewSigner(store *Store, credStore *credentials.Store, log zerolog.Logger) *
 // with a CMS detached signature (clear signing).
 // fromEmail selects the certificate matching the sender identity; falls back to the account default.
 func (s *Signer) SignMessage(accountID, fromEmail string, rawMsg []byte) ([]byte, error) {
-	// Try identity-specific certificate first, fall back to account default
-	cert, certChainPEM, err := s.store.GetCertificateByEmail(accountID, fromEmail)
+	// Identity-specific certificate first, account default second;
+	// either must be inside its validity window or signing fails
+	// closed instead of using an expired certificate.
+	cert, certChainPEM, err := s.store.senderCertificate(accountID, fromEmail)
 	if err != nil {
-		return nil, fmt.Errorf("failed to look up certificate for %s: %w", fromEmail, err)
-	}
-	if cert == nil {
-		cert, certChainPEM, err = s.store.GetDefaultCertificate(accountID)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("no default certificate for account: %w", err)
+		return nil, err
 	}
 
 	// Parse the certificate chain
@@ -73,6 +69,11 @@ func (s *Signer) SignMessage(accountID, fromEmail string, rawMsg []byte) ([]byte
 	signer, ok := privateKey.(crypto.Signer)
 	if !ok {
 		return nil, fmt.Errorf("private key does not implement crypto.Signer")
+	}
+	// A private key that does not match the certificate would produce
+	// a signature no recipient can verify; fail instead of sending it.
+	if pub, ok := signer.Public().(interface{ Equal(crypto.PublicKey) bool }); !ok || !pub.Equal(certs[0].PublicKey) {
+		return nil, fmt.Errorf("private key does not match the certificate for %s", cert.Email)
 	}
 
 	// Split the raw message into headers and body
@@ -280,4 +281,3 @@ func writeFilteredHeaders(buf *bytes.Buffer, headers []byte) {
 	// Always add MIME-Version for signed messages
 	buf.WriteString("MIME-Version: 1.0\r\n")
 }
-

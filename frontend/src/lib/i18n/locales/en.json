@@ -338,6 +338,7 @@
     "keepEditing": "Keep Editing",
     "messageSent": "Message sent",
     "failedToSend": "Failed to send.",
+    "sendSecurityFailed": "Not sent — {error}. Your text is still here; check your certificate or key, or turn signing/encryption off, then try again.",
     "alreadyQueuedForSend": "This draft is already queued to send. Undo it from the Outbox if you want to change it.",
     "queuedButToastUnavailable": "Message queued and will send — the countdown toast could not be shown. Undo it from the Outbox if you need to change it.",
     "noRecipients": "Please add at least one recipient",

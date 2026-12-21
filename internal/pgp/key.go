@@ -177,6 +177,19 @@ func IsKeyExpired(entity *openpgp.Entity) bool {
 	return false
 }
 
+// entityUsabilityError reports why entity cannot be used to sign or
+// encrypt now, or nil when it can. Signing or encrypting with an
+// expired or revoked key must fail closed (upstream #539 item 5).
+func entityUsabilityError(entity *openpgp.Entity) error {
+	if len(entity.Revocations) > 0 {
+		return fmt.Errorf("key has been revoked")
+	}
+	if IsKeyExpired(entity) {
+		return fmt.Errorf("key has expired")
+	}
+	return nil
+}
+
 // algorithmName returns a human-readable name for a public key algorithm
 func algorithmName(algo packet.PublicKeyAlgorithm) string {
 	switch algo {

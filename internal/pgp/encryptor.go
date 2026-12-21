@@ -32,16 +32,12 @@ func NewEncryptor(store *Store, credStore *credentials.Store, log zerolog.Logger
 // Used for encrypting draft body data at rest.
 // fromEmail selects the key matching the sender identity; falls back to the account default.
 func (enc *Encryptor) EncryptBytes(accountID, fromEmail string, data []byte) ([]byte, error) {
-	// Get sender's own key (identity-specific, then default)
-	_, pubArmored, err := enc.store.GetKeyByEmail(accountID, fromEmail)
+	// Sender's own key (identity-specific, then default); it must
+	// be usable or encryption fails closed instead of encrypting
+	// to an expired or revoked key.
+	_, pubArmored, err := enc.store.senderKey(accountID, fromEmail)
 	if err != nil {
-		return nil, fmt.Errorf("failed to look up PGP key for %s: %w", fromEmail, err)
-	}
-	if pubArmored == "" {
-		_, pubArmored, err = enc.store.GetDefaultKey(accountID)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("no default PGP key for account: %w", err)
+		return nil, err
 	}
 
 	entities, err := ParseArmoredKey(pubArmored)
@@ -89,28 +85,37 @@ func (enc *Encryptor) EncryptMessage(accountID, fromEmail string, recipientEmail
 			return nil, fmt.Errorf("no PGP key for: %v", missing)
 		}
 
-		// Parse all recipient entities
-		for _, armored := range recipientArmoreds {
-			entities, parseErr := ParseArmoredKey(armored)
+		// Parse all recipient entities, rejecting expired or
+		// revoked keys: encrypting to one would send mail the
+		// recipient may no longer be able to decrypt.
+		for _, email := range recipientEmails {
+			entities, parseErr := ParseArmoredKey(recipientArmoreds[email])
 			if parseErr != nil {
-				return nil, fmt.Errorf("failed to parse recipient key: %w", parseErr)
+				return nil, fmt.Errorf("failed to parse recipient key for %s: %w", email, parseErr)
+			}
+			for _, entity := range entities {
+				if usabilityErr := entityUsabilityError(entity); usabilityErr != nil {
+					return nil, fmt.Errorf("recipient PGP key for %s: %w", email, usabilityErr)
+				}
 			}
 			recipientEntities = append(recipientEntities, entities...)
 		}
 	}
 
-	// Include sender's own key so they can decrypt their own sent mail
-	// Try identity-specific key first, fall back to account default
-	_, senderArmored, _ := enc.store.GetKeyByEmail(accountID, fromEmail)
-	if senderArmored == "" {
-		_, senderArmored, _ = enc.store.GetDefaultKey(accountID)
+	// Include sender's own key so they can decrypt their own sent
+	// mail. It is required, not optional: without a usable key of
+	// their own the sender could not read the Sent copy, and the
+	// composer's encryption option is gated on having one — fail
+	// closed rather than encrypt to recipients only.
+	_, senderArmored, err := enc.store.senderKey(accountID, fromEmail)
+	if err != nil {
+		return nil, err
 	}
-	if senderArmored != "" {
-		senderEntities, parseErr := ParseArmoredKey(senderArmored)
-		if parseErr == nil {
-			recipientEntities = append(recipientEntities, senderEntities...)
-		}
+	senderEntities, parseErr := ParseArmoredKey(senderArmored)
+	if parseErr != nil {
+		return nil, fmt.Errorf("failed to parse sender public key: %w", parseErr)
 	}
+	recipientEntities = append(recipientEntities, senderEntities...)
 
 	if len(recipientEntities) == 0 {
 		return nil, fmt.Errorf("no PGP keys available for encryption")

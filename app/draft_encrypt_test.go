@@ -278,6 +278,14 @@ func (h *draftEncryptHarness) installPGPKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// NewEntity's default config expires the key immediately; clear
+	// the lifetime so the fixture is a usable key, as an imported
+	// real key would be.
+	for _, ident := range entity.Identities {
+		if ident.SelfSignature != nil {
+			ident.SelfSignature.KeyLifetimeSecs = nil
+		}
+	}
 	key := pgp.ExtractKeyMetadata(entity)
 	key.AccountID = "acc-1"
 	key.IsDefault = true

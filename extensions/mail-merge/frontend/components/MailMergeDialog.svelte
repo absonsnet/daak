@@ -166,10 +166,14 @@
       isPlainText,
       globalAttachments,
       attachmentField: attachmentField.trim(),
-      // Sign only when the account actually has a usable identity;
-      // signKind is what the backend resolved (the run pre-flight
-      // re-resolves it authoritatively, so this is informational).
-      sign: signMessages && signingInfo?.available === true,
+      // Carry the signing request through even when no usable
+      // identity is available: dropping it here would send the run
+      // unsigned against an "always" policy or a saved signing
+      // choice. The backend pre-flight fails closed instead, and
+      // validation blocks the run until signing is fixed or turned
+      // off explicitly. signKind is what the backend resolved (the
+      // run pre-flight re-resolves it authoritatively).
+      sign: signMessages,
       signKind: signMessages && signingInfo?.available ? signingInfo.kind : '',
     }
   }
@@ -238,7 +242,10 @@
     signMessages = false
     try {
       signingInfo = (await api.mailMergeGetSigningInfo(accountId, fromAddress)) as MailMergeSigningInfo
-      if (signingInfo?.available) {
+      if (signingInfo) {
+        // Default from the saved choice or the account's sign policy
+        // even when signing is currently unavailable, so an "always"
+        // policy blocks the run instead of sending unsigned.
         signMessages = savedSettings?.signMessagesSet ? savedSettings.signMessages : signingInfo.defaultSign
       }
     } catch (err) {
@@ -637,13 +644,18 @@
             {/if}
           </p>
         {:else}
-          <label class="flex items-start gap-2 text-sm opacity-60">
-            <input type="checkbox" disabled class="mt-0.5" />
+          <label class="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={signMessages} onchange={(e) => void handleSignChange(e.currentTarget.checked)} class="mt-0.5" />
             <span><span class="font-medium">Sign messages</span></span>
           </label>
           <p class="text-xs text-muted-foreground">
-            {signingInfo?.reason ?? 'No signing identity is configured for this account'}. Set one up in Settings → Accounts → Security (S/MIME certificate or PGP key).
+            {signingInfo?.reason ?? 'No signing identity is configured for this account'}. Set one up in Settings → Accounts → Security (S/MIME certificate or PGP key){#if signMessages}, or turn signing off to send unsigned{/if}.
           </p>
+          {#if signMessages}
+            <p class="text-xs text-destructive" role="alert">
+              Signing is on but cannot be done, so this run will not send until it is fixed or signing is turned off. Messages are never sent unsigned behind your back.
+            </p>
+          {/if}
         {/if}
       </section>
 
@@ -694,6 +706,8 @@
           <p class="text-xs text-muted-foreground">
             {#if signMessages && signingInfo?.available}
               These messages will be signed with {signingInfo.kind === 'smime' ? 'S/MIME' : 'PGP'}.
+            {:else if signMessages}
+              Signing is on but unavailable — this run is blocked and will not send unsigned.
             {:else}
               These messages will not be signed.
             {/if}
