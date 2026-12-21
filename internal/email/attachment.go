@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/absonsnet/daak/internal/logging"
 	"github.com/absonsnet/daak/internal/message"
 	gomessage "github.com/emersion/go-message"
 	"github.com/google/uuid"
@@ -301,13 +302,33 @@ type TNEFAttachment struct {
 // source of TNEF decoding shared by the sync extractor, the on-demand extractor,
 // and the downloader, so the three paths can never diverge on filename/type — the
 // invariant that lets sync store a name the downloader can later resolve.
-func DecodeTNEFAttachments(data []byte) []TNEFAttachment {
+//
+// teamwork/tnef slices its input without bounds checks, so a malformed
+// container panics inside tnef.Decode instead of returning an error
+// (upstream hkdb/aerion#520). The recover below turns that panic into the
+// ordinary decode-failure result (nil): every caller already treats nil as
+// "undecodable, surface the winmail.dat container itself", so sync/parse
+// and attachment download continue instead of crashing Daak. Guarding here,
+// in the one shared helper, protects all three call sites.
+func DecodeTNEFAttachments(data []byte) (out []TNEFAttachment) {
+	defer func() {
+		if r := recover(); r != nil {
+			// Log the panic and the container size only — never the
+			// bytes themselves, which are message content.
+			log := logging.WithComponent("email")
+			log.Error().
+				Interface("panic", r).
+				Int("dataLen", len(data)).
+				Msg("Recovered from panic decoding TNEF (winmail.dat) attachment; treating container as undecodable")
+			out = nil
+		}
+	}()
+
 	tnefData, err := tnef.Decode(data)
 	if err != nil {
 		return nil
 	}
 
-	var out []TNEFAttachment
 	for _, att := range tnefData.Attachments {
 		filename := att.Title
 		if filename == "" {

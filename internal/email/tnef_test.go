@@ -94,6 +94,112 @@ func TestDecodeTNEFAttachments_Invalid(t *testing.T) {
 	}
 }
 
+// TestDecodeTNEFAttachments_MalformedDoesNotPanic (upstream hkdb/aerion#520):
+// teamwork/tnef slices its input without bounds checks, so malformed
+// winmail.dat bytes panic inside tnef.Decode instead of returning an
+// error. Each input below panics the real library (verified against the
+// pinned version); DecodeTNEFAttachments must recover and report the
+// container as undecodable (nil), exactly like an ordinary decode error,
+// so sync/parse and the download path surface winmail.dat itself rather
+// than crashing Daak.
+func TestDecodeTNEFAttachments_MalformedDoesNotPanic(t *testing.T) {
+	sig := func(rest ...[]byte) []byte {
+		var b bytes.Buffer
+		_ = binary.Write(&b, binary.LittleEndian, uint32(0x223e9f78)) // tnefSignature
+		_ = binary.Write(&b, binary.LittleEndian, uint16(0))          // key
+		for _, r := range rest {
+			b.Write(r)
+		}
+		return b.Bytes()
+	}
+	// Object header declaring far more data than the container holds.
+	oversized := func() []byte {
+		var b bytes.Buffer
+		b.WriteByte(0x02)
+		_ = binary.Write(&b, binary.LittleEndian, uint16(0x800f))     // ATTATTACHDATA
+		_ = binary.Write(&b, binary.LittleEndian, uint16(0))          // type
+		_ = binary.Write(&b, binary.LittleEndian, uint32(0x7fffffff)) // length
+		b.WriteString("short")
+		return b.Bytes()
+	}()
+
+	cases := map[string][]byte{
+		// tnef.Decode reads data[0:4] for the signature unchecked.
+		"shorter than signature": {0x78, 0x9f},
+		"empty":                  {},
+		// decodeTNEFObject reads a 9-byte header unchecked. The
+		// three-index slice caps capacity at length: with spare
+		// capacity the library would read past the end into the
+		// backing array instead of panicking.
+		"truncated object header": func() []byte {
+			d := sig([]byte{0x02, 0x02, 0x90})
+			return d[:len(d):len(d)]
+		}(),
+		// Object data slice runs past the end of the container.
+		"oversized object length": sig(oversized),
+		// Attachment-level object before any ATTATTACHRENDDATA:
+		// the library calls addAttr on a nil attachment.
+		"title before renddata": sig(tnefObj(0x02, 0x8010, []byte("x.pdf\x00"))),
+		// ATTMAPIPROPS payload too short for decodeMapi's unchecked
+		// reads (capacity-capped for the same reason as above).
+		"truncated mapi props": func() []byte {
+			d := sig(tnefObj(0x01, 0x9003, []byte{0x01}))
+			return d[:len(d):len(d)]
+		}(),
+	}
+	for name, data := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := DecodeTNEFAttachments(data); got != nil {
+				t.Errorf("expected nil for malformed TNEF, got %v", got)
+			}
+		})
+	}
+}
+
+// TestExtractAttachments_PanickingWinmailDat: a winmail.dat that panics
+// the TNEF decoder must still surface as one downloadable winmail.dat
+// row (the same fallback as an ordinary decode failure), not crash the
+// extractor.
+func TestExtractAttachments_PanickingWinmailDat(t *testing.T) {
+	// Valid signature, then an attachment title before any
+	// ATTATTACHRENDDATA: the library dereferences a nil attachment.
+	var tnefBytes bytes.Buffer
+	_ = binary.Write(&tnefBytes, binary.LittleEndian, uint32(0x223e9f78))
+	_ = binary.Write(&tnefBytes, binary.LittleEndian, uint16(0))
+	tnefBytes.Write(tnefObj(0x02, 0x8010, []byte("x.pdf\x00")))
+
+	var sb strings.Builder
+	sb.WriteString("From: a@example.com\r\n")
+	sb.WriteString("To: b@example.com\r\n")
+	sb.WriteString("Subject: panicking tnef\r\n")
+	sb.WriteString("MIME-Version: 1.0\r\n")
+	sb.WriteString("Content-Type: multipart/mixed; boundary=\"BOUND\"\r\n\r\n")
+	sb.WriteString("--BOUND\r\n")
+	sb.WriteString("Content-Type: text/plain\r\n\r\n")
+	sb.WriteString("hello\r\n")
+	sb.WriteString("--BOUND\r\n")
+	sb.WriteString("Content-Type: application/ms-tnef; name=\"winmail.dat\"\r\n")
+	sb.WriteString("Content-Transfer-Encoding: base64\r\n")
+	sb.WriteString("Content-Disposition: attachment; filename=\"winmail.dat\"\r\n\r\n")
+	sb.WriteString(b64wrap(tnefBytes.Bytes()))
+	sb.WriteString("\r\n--BOUND--\r\n")
+
+	e := NewAttachmentExtractor()
+	atts, err := e.ExtractAttachments("msg-1", []byte(sb.String()))
+	if err != nil {
+		t.Fatalf("ExtractAttachments error: %v", err)
+	}
+	if len(atts) != 1 {
+		t.Fatalf("expected 1 attachment (the winmail.dat container), got %d", len(atts))
+	}
+	if atts[0].Attachment.Filename != "winmail.dat" {
+		t.Errorf("filename = %q, want winmail.dat", atts[0].Attachment.Filename)
+	}
+	if !bytes.Equal(atts[0].Content, tnefBytes.Bytes()) {
+		t.Errorf("content = %q, want the raw container bytes", atts[0].Content)
+	}
+}
+
 // TestExtractAttachments_CorruptWinmailDat (fourth-audit finding 50): a
 // corrupt winmail.dat must still surface as one downloadable row named
 // winmail.dat, like the sync parser does. Before the fix this extractor
