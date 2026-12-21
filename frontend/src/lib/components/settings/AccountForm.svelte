@@ -23,6 +23,7 @@
     type OAuthProvider,
   } from '$lib/config/providers'
   import { oauthStore } from '$lib/stores/oauth.svelte'
+  import { firstInsecureOAuthEndpoint, isSecureOAuthEndpoint } from '$lib/oauthEndpoints'
   import { toasts } from '$lib/stores/toast'
   // @ts-ignore - wailsjs path
   import { account, certificate, app } from '../../../../wailsjs/go/models'
@@ -87,10 +88,20 @@
   let customOAuthDiscovering = $state(false)
   let customOAuthDiscoverError = $state('')
   let customOAuthDiscovered = $state(false)
+  // Endpoints must use https (http only on loopback) — mirrored from
+  // the backend policy so a clear-text endpoint is refused here with
+  // the endpoint named, before sign-in starts.
+  const customOAuthInsecureEndpoint = $derived(
+    firstInsecureOAuthEndpoint(customOAuthAuthURL, customOAuthTokenURL, customOAuthUserinfoURL)
+  )
+  const customOAuthIssuerInsecure = $derived(
+    customOAuthIssuer.trim() !== '' && !isSecureOAuthEndpoint(customOAuthIssuer)
+  )
   const customOAuthReady = $derived(
     customOAuthAuthURL.trim() !== '' &&
     customOAuthTokenURL.trim() !== '' &&
-    customOAuthClientID.trim() !== ''
+    customOAuthClientID.trim() !== '' &&
+    customOAuthInsecureEndpoint === null
   )
   // Lock the input fields once the flow is mid-sign-in or already succeeded.
   const customOAuthInputsLocked = $derived(
@@ -1030,7 +1041,7 @@
                         variant="outline"
                         size="sm"
                         onclick={discoverCustomOAuth}
-                        disabled={!customOAuthIssuer.trim() || customOAuthDiscovering || customOAuthInputsLocked}
+                        disabled={!customOAuthIssuer.trim() || customOAuthIssuerInsecure || customOAuthDiscovering || customOAuthInputsLocked}
                       >
                         {#if customOAuthDiscovering}
                           <Icon icon="mdi:loading" class="w-4 h-4 animate-spin" />
@@ -1040,7 +1051,9 @@
                       </Button>
                     </div>
                     <p class="text-xs text-muted-foreground">{$_('account.customOAuthIssuerHelp')}</p>
-                    {#if customOAuthDiscoverError}
+                    {#if customOAuthIssuerInsecure}
+                      <p class="text-xs text-destructive">{$_('account.customOAuthHttpsRequired', { values: { endpoint: $_('account.customOAuthIssuer') } })}</p>
+                    {:else if customOAuthDiscoverError}
                       <p class="text-xs text-destructive">{customOAuthDiscoverError}</p>
                     {:else if customOAuthDiscovered}
                       <p class="text-xs text-green-600 dark:text-green-400 inline-flex items-center gap-1">
@@ -1131,6 +1144,21 @@
                   {/if}
                 </div>
 
+                {#if customOAuthInsecureEndpoint}
+                  <p class="text-xs text-destructive">
+                    {$_('account.customOAuthHttpsRequired', {
+                      values: {
+                        endpoint: $_(
+                          customOAuthInsecureEndpoint === 'authorization'
+                            ? 'account.customOAuthAuthUrl'
+                            : customOAuthInsecureEndpoint === 'token'
+                              ? 'account.customOAuthTokenUrl'
+                              : 'account.customOAuthUserinfoUrl'
+                        ),
+                      },
+                    })}
+                  </p>
+                {/if}
                 {@render oauthFlowStatus(!customOAuthReady)}
               {:else}
                 <!-- Password field -->

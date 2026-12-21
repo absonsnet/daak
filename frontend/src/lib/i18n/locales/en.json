@@ -775,6 +775,7 @@
     "customOAuthScopesHelp": "Space-separated. Most servers need offline_access for a refresh token.",
     "customOAuthRedirectUri": "Redirect URI",
     "customOAuthRedirectUriHelp": "Register this in your OAuth app using regex/pattern matching — the loopback port is assigned dynamically at sign-in (RFC 8252).",
+    "customOAuthHttpsRequired": "The {endpoint} must use https. Plain http is allowed only for localhost.",
     "oauthConnected": "Connected via OAuth",
     "folderSync": "Folder sync subscriptions",
     "manageFolderSync": "Manage folder sync",

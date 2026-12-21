@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -32,25 +31,21 @@ var discoveryPaths = []string{
 
 // DiscoverOIDC fetches OAuth/OIDC server metadata for the given issuer URL and returns
 // the endpoints Daak needs. The issuer must be https (loopback hosts are allowed for
-// self-hosted testing). Returns an error if neither well-known path yields a document
+// self-hosted testing), and so must every endpoint inside the returned document —
+// an https issuer handing out clear-text authorization/token/userinfo/JWKS endpoints
+// would otherwise defeat the transport policy at setup time (upstream Aerion v0.3.7
+// security item #17). Returns an error if neither well-known path yields a document
 // with both an authorization and a token endpoint.
 func DiscoverOIDC(ctx context.Context, issuer string) (OIDCDiscovery, error) {
 	base := strings.TrimRight(strings.TrimSpace(issuer), "/")
 	if base == "" {
 		return OIDCDiscovery{}, fmt.Errorf("issuer URL is required")
 	}
-
-	u, err := url.Parse(base)
-	if err != nil || u.Host == "" {
-		return OIDCDiscovery{}, fmt.Errorf("invalid issuer URL")
-	}
-	host := u.Hostname()
-	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
-	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
-		return OIDCDiscovery{}, fmt.Errorf("issuer URL must use https")
+	if err := ValidateOAuthEndpoint("issuer URL", base); err != nil {
+		return OIDCDiscovery{}, err
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: checkOAuthRedirect}
 	var lastErr error
 	for _, p := range discoveryPaths {
 		doc, derr := fetchDiscovery(ctx, client, base+p)
@@ -62,9 +57,33 @@ func DiscoverOIDC(ctx context.Context, issuer string) (OIDCDiscovery, error) {
 			lastErr = fmt.Errorf("discovery document is missing an authorization or token endpoint")
 			continue
 		}
+		if err := validateDiscoveryEndpoints(doc); err != nil {
+			lastErr = err
+			continue
+		}
 		return doc, nil
 	}
 	return OIDCDiscovery{}, fmt.Errorf("OIDC discovery failed: %w", lastErr)
+}
+
+// validateDiscoveryEndpoints applies the endpoint transport policy to
+// every endpoint a discovery document carries, including the issuer
+// identifier and JWKS URI that ID-token validation later trusts.
+func validateDiscoveryEndpoints(doc OIDCDiscovery) error {
+	if err := ValidateCustomOAuthEndpoints(doc.AuthorizationEndpoint, doc.TokenEndpoint, doc.UserinfoEndpoint); err != nil {
+		return err
+	}
+	if strings.TrimSpace(doc.JWKSURI) != "" {
+		if err := ValidateOAuthEndpoint("JWKS endpoint", doc.JWKSURI); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(doc.Issuer) != "" {
+		if err := ValidateOAuthEndpoint("issuer URL", doc.Issuer); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func fetchDiscovery(ctx context.Context, client *http.Client, endpoint string) (OIDCDiscovery, error) {
