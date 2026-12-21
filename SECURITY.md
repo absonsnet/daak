@@ -66,7 +66,8 @@ Daak includes the following security measures:
 - **HTML Sanitization**: All HTML email content is sanitized before display to prevent XSS attacks
 - **OAuth 2.0**: Secure authentication for Gmail and other OAuth-supporting providers
 - **Local Storage**: Emails are stored locally, not on third-party servers
-- **TLS/SSL**: All IMAP/SMTP connections use TLS encryption
+- **TLS/SSL**: IMAP/SMTP connections use TLS encryption by default, and Daak refuses to fall back to plaintext when TLS or STARTTLS is configured but unavailable. An unencrypted connection is only used if you explicitly choose "None" in an account's security settings
+- **Credential storage**: Passwords and tokens are stored in your operating system's secure credential storage where available. Where no system keyring is available, they are encrypted with a random key stored in Daak's data directory — protect that directory as you would the credentials themselves
 
 ## Known Limitations
 

@@ -178,3 +178,22 @@ func TestSetFlagsOnAllMessages_RequiresConnection(t *testing.T) {
 		t.Fatal("SetFlagsOnAllMessages on a disconnected client returned nil error")
 	}
 }
+
+func TestConnect_UnknownSecurityRefused(t *testing.T) {
+	// An unrecognised security setting must fail closed with an error,
+	// never panic on a nil client or fall back to plaintext. The host is
+	// unroutable on purpose: refusal must happen without dialling.
+	c := NewClient(ClientConfig{
+		Host:           "127.0.0.1",
+		Port:           1,
+		Security:       SecurityType("bogus"),
+		ConnectTimeout: time.Second,
+	})
+	err := c.Connect()
+	if err == nil {
+		t.Fatal("Connect with unknown security setting returned nil error")
+	}
+	if c.client != nil {
+		t.Fatal("Connect with unknown security setting left a client behind")
+	}
+}
