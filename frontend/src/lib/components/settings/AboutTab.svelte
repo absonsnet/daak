@@ -2,8 +2,9 @@
   import { onMount, onDestroy } from 'svelte'
   import Icon from '@iconify/svelte'
   // @ts-ignore - wailsjs path
-  import { GetAppInfo, CheckForUpdate, DownloadUpdate, OpenDownloadedFile } from '../../../../wailsjs/go/app/App.js'
-  import { BrowserOpenURL, EventsOn } from '../../../../wailsjs/runtime/runtime'
+  import { GetAppInfo, CheckForUpdate, DownloadUpdate, OpenDownloadedFile, OpenURL } from '../../../../wailsjs/go/app/App.js'
+  import { EventsOn } from '../../../../wailsjs/runtime/runtime'
+  import { toasts } from '$lib/stores/toast'
   import { _ } from '$lib/i18n'
   import DaakLogo from '$lib/components/kit/DaakLogo.svelte'
   import { Button } from '$lib/components/ui/button'
@@ -58,18 +59,27 @@
   const PRIVACY_URL = 'https://github.com/absonsnet/daak/blob/main/docs/PRIVACY.md'
   const TERMS_URL = 'https://github.com/absonsnet/daak/blob/main/docs/TERMS.md'
 
+  // Routed through the backend opener so every external link takes the
+  // one allowlisted path (appInfo.website included).
+  function openExternal(url: string) {
+    OpenURL(url).catch((err: unknown) => {
+      console.error('Failed to open URL:', err)
+      toasts.error($_('toast.linkOpenFailed'))
+    })
+  }
+
   function openWebsite() {
     if (appInfo?.website) {
-      BrowserOpenURL(appInfo.website)
+      openExternal(appInfo.website)
     }
   }
 
   function openPrivacyPolicy() {
-    BrowserOpenURL(PRIVACY_URL)
+    openExternal(PRIVACY_URL)
   }
 
   function openTermsOfService() {
-    BrowserOpenURL(TERMS_URL)
+    openExternal(TERMS_URL)
   }
 
   function formatBytes(n: number): string {

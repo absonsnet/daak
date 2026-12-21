@@ -1686,6 +1686,7 @@ func (a *App) refreshContactSourceTokens(sourceID string, tokens *credentials.OA
 // OpenURL opens a URL in the system browser with proper shell escaping
 // This bypasses Wails' BrowserOpenURL which has strict validation against shell metacharacters
 func (a *App) OpenURL(url string) error {
+	url = strings.TrimSpace(url)
 	log := logging.WithComponent("app")
 	log.Debug().Str("url", url).Msg("Opening URL in system browser")
 
@@ -1744,22 +1745,33 @@ func (a *App) OpenURL(url string) error {
 	return nil
 }
 
-// isAllowedProtocol checks if a URL uses an allowed protocol
-// Prevents file:// URLs and other potentially dangerous schemes
-func isAllowedProtocol(url string) bool {
-	// Common safe protocols for an email client
-	allowedPrefixes := []string{
-		"http://",
-		"https://",
-		"mailto:",
-		// Note: We could add more if needed, but being conservative
+// isAllowedProtocol checks if a URL uses an allowed protocol.
+// Prevents file://, javascript: and other potentially dangerous schemes
+// from reaching the system handler. The scheme match is case-insensitive
+// (URL schemes are), so a legitimate "HTTPS://…" link is accepted rather
+// than refused — previously the frontend routed that refusal around this
+// check. Whitespace and control characters anywhere in the URL are
+// rejected: handlers differ on stripping them, which is exactly how a
+// smuggled scheme would slip through.
+func isAllowedProtocol(raw string) bool {
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return false
 	}
-
-	for _, prefix := range allowedPrefixes {
-		if len(url) >= len(prefix) && url[:len(prefix)] == prefix {
-			return true
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			return false
 		}
 	}
-
-	return false
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		return parsed.Host != ""
+	case "mailto":
+		return parsed.Opaque != "" || parsed.Path != ""
+	default:
+		return false
+	}
 }

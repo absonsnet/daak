@@ -1615,6 +1615,7 @@ func (v *ViewerApp) AddImageAllowlist(entryType, value string) error {
 
 // OpenURL opens a URL in the system browser (mirrors App.OpenURL).
 func (v *ViewerApp) OpenURL(url string) error {
+	url = strings.TrimSpace(url)
 	log := logging.WithComponent("viewer")
 	if url == "" {
 		return fmt.Errorf("empty URL")
