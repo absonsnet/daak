@@ -5,6 +5,7 @@ package notification
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -202,6 +203,82 @@ func (n *linuxNotifier) Show(notif Notification) (uint32, error) {
 	}
 }
 
+// escapeMarkup escapes text for the markup subset Linux notification
+// servers interpret in a notification body (<b>, <i>, <u>,
+// <a href="...">, <img ...>). Notification titles and bodies carry
+// sender-controlled text (subject, sender name, preview), so without
+// escaping a crafted message could inject formatting or a clickable
+// link into the desktop notification. Only &, < and > need escaping
+// in text content; quotes are only special inside an attribute,
+// which escaped text can never open.
+var markupEscaper = strings.NewReplacer(
+	"&", "&amp;",
+	"<", "&lt;",
+	">", "&gt;",
+)
+
+func escapeMarkup(s string) string {
+	return markupEscaper.Replace(s)
+}
+
+// portalNotification builds the portal vardict. The portal's title
+// and body keys are plain text by specification (markup has its own
+// markup-body key, which Daak never sets), but some portal backends
+// forward the body to a markup-interpreting notification server
+// without escaping it first. Escaping here keeps sender-controlled
+// markup inert on those backends; on a markup-interpreting server
+// the entities render as the original characters.
+func portalNotification(notif Notification) map[string]dbus.Variant {
+	return map[string]dbus.Variant{
+		"title":          dbus.MakeVariant(escapeMarkup(notif.Title)),
+		"body":           dbus.MakeVariant(escapeMarkup(notif.Body)),
+		"priority":       dbus.MakeVariant("normal"),
+		"default-action": dbus.MakeVariant("default"),
+	}
+}
+
+// directNotificationText returns the summary and body for the direct
+// D-Bus backend, escaped when the notification server interprets
+// markup. A server advertising body-markup or body-hyperlinks parses
+// tags (and entities) in the body — and some parse the summary too —
+// so both are escaped and render as the original plain text. A
+// server advertising neither treats the text as plain, so it is sent
+// as written and reads correctly instead of showing entities. When
+// the capabilities could not be determined, escaping is the safe
+// default.
+func directNotificationText(notif Notification, capabilities []string, capabilitiesKnown bool) (title, body string) {
+	if capabilitiesKnown {
+		interpretsMarkup := false
+		for _, capability := range capabilities {
+			if capability == "body-markup" || capability == "body-hyperlinks" {
+				interpretsMarkup = true
+				break
+			}
+		}
+		if !interpretsMarkup {
+			return notif.Title, notif.Body
+		}
+	}
+	return escapeMarkup(notif.Title), escapeMarkup(notif.Body)
+}
+
+// serverCapabilities asks the notification server what it supports
+// (org.freedesktop.Notifications.GetCapabilities).
+func (n *linuxNotifier) serverCapabilities() ([]string, bool) {
+	obj := n.conn.Object(dbusNotifyDest, dbusNotifyPath)
+	call := obj.Call(dbusNotifyInterface+".GetCapabilities", 0)
+	if call.Err != nil {
+		n.log.Debug().Err(call.Err).Msg("Could not query notification server capabilities")
+		return nil, false
+	}
+	var capabilities []string
+	if err := call.Store(&capabilities); err != nil {
+		n.log.Debug().Err(err).Msg("Could not read notification server capabilities")
+		return nil, false
+	}
+	return capabilities, true
+}
+
 func (n *linuxNotifier) showPortal(notif Notification) (uint32, error) {
 	obj := n.conn.Object(dbusPortalDest, dbusPortalPath)
 
@@ -209,12 +286,7 @@ func (n *linuxNotifier) showPortal(notif Notification) (uint32, error) {
 	id := n.generateNotificationID()
 
 	// Build notification as vardict (map[string]dbus.Variant)
-	notification := map[string]dbus.Variant{
-		"title":          dbus.MakeVariant(notif.Title),
-		"body":           dbus.MakeVariant(notif.Body),
-		"priority":       dbus.MakeVariant("normal"),
-		"default-action": dbus.MakeVariant("default"),
-	}
+	notification := portalNotification(notif)
 
 	// Call AddNotification method with ID and notification vardict
 	call := obj.Call(
@@ -261,6 +333,12 @@ func (n *linuxNotifier) showDirect(notif Notification) (uint32, error) {
 		icon = "mail-unread"
 	}
 
+	// Escape sender-controlled text when the server interprets
+	// markup, so a crafted subject or preview cannot inject
+	// formatting or links into the notification.
+	capabilities, capabilitiesKnown := n.serverCapabilities()
+	title, body := directNotificationText(notif, capabilities, capabilitiesKnown)
+
 	// Call Notify method
 	call := obj.Call(
 		dbusNotifyInterface+".Notify",
@@ -268,8 +346,8 @@ func (n *linuxNotifier) showDirect(notif Notification) (uint32, error) {
 		n.appName,
 		uint32(0),
 		icon,
-		notif.Title,
-		notif.Body,
+		title,
+		body,
 		actions,
 		hints,
 		int32(-1),

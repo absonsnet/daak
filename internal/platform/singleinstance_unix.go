@@ -1,41 +1,52 @@
+//go:build linux || darwin
+
 package platform
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/absonsnet/daak/internal/logging"
+	"github.com/absonsnet/daak/internal/runtimedir"
 )
 
-// darwinSingleInstanceLock uses a Unix socket for single-instance detection.
-// The socket lives at ~/Library/Application Support/Daak/instance.sock.
-type darwinSingleInstanceLock struct {
+// unixSingleInstanceLock uses a Unix socket for single-instance
+// detection on Linux and macOS. The socket lives alongside the IPC
+// socket in the verified private runtime directory
+// ($XDG_RUNTIME_DIR/daak when available, otherwise a daak-{uid}
+// directory under the temporary directory — on macOS the per-user
+// $TMPDIR; see internal/runtimedir). A socket directory owned by
+// another user is refused, never used, so a pre-created directory
+// cannot intercept activation messages.
+type unixSingleInstanceLock struct {
 	listener   net.Listener
 	socketPath string
 	onShow     func(data string)
 	mu         sync.Mutex
 	done       chan struct{}
+	unlockOnce sync.Once
 }
 
 // NewSingleInstanceLock creates a new single-instance lock.
 func NewSingleInstanceLock() SingleInstanceLock {
-	return &darwinSingleInstanceLock{
+	return &unixSingleInstanceLock{
 		done: make(chan struct{}),
 	}
 }
 
 // TryLock attempts to acquire the single-instance lock.
 // activateMsg is the command to send to an existing instance (e.g. "show" or "mailto:...").
-func (l *darwinSingleInstanceLock) TryLock(activateMsg string) (bool, error) {
+func (l *unixSingleInstanceLock) TryLock(activateMsg string) (bool, error) {
 	log := logging.WithComponent("singleinstance")
 
-	socketPath, err := l.buildSocketPath()
+	socketPath, err := runtimedir.SocketPath("instance.sock")
 	if err != nil {
 		return true, fmt.Errorf("failed to build socket path: %w", err)
 	}
@@ -51,7 +62,28 @@ func (l *darwinSingleInstanceLock) TryLock(activateMsg string) (bool, error) {
 		return true, nil
 	}
 
-	// Listen failed — try to activate the existing instance
+	// Listen failed. Only ever dial or remove a socket file owned by
+	// the current user: another user's socket was planted, and
+	// sending it the activation command (then exiting as if Daak
+	// were already running) is exactly the squatting attack. Refuse
+	// and let the app start without single-instance protection.
+	if ownerErr := runtimedir.VerifyPathOwner(socketPath); ownerErr != nil {
+		if errors.Is(ownerErr, fs.ErrNotExist) {
+			// The socket vanished between listen and stat (the
+			// previous instance exited): retry once.
+			listener, err = net.Listen("unix", socketPath)
+			if err != nil {
+				return true, fmt.Errorf("failed to acquire lock after cleanup: %w", err)
+			}
+			l.listener = listener
+			go l.acceptLoop()
+			log.Info().Str("socket", socketPath).Msg("Single-instance lock acquired after cleanup")
+			return true, nil
+		}
+		return true, fmt.Errorf("refusing to use single-instance socket: %w", ownerErr)
+	}
+
+	// Try to activate the existing instance
 	conn, dialErr := net.DialTimeout("unix", socketPath, 2*time.Second)
 	if dialErr == nil {
 		// Existing instance is alive — send activation command
@@ -77,25 +109,30 @@ func (l *darwinSingleInstanceLock) TryLock(activateMsg string) (bool, error) {
 }
 
 // SetOnShow sets the callback invoked when a second instance sends a command.
-func (l *darwinSingleInstanceLock) SetOnShow(fn func(data string)) {
+func (l *unixSingleInstanceLock) SetOnShow(fn func(data string)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.onShow = fn
 }
 
-// Unlock releases the lock and cleans up resources.
-func (l *darwinSingleInstanceLock) Unlock() {
-	close(l.done)
-	if l.listener != nil {
-		l.listener.Close()
-	}
-	if l.socketPath != "" {
-		os.Remove(l.socketPath)
-	}
+// Unlock releases the lock and cleans up resources. The socket file
+// is removed only when this process actually bound it: after a
+// refused or failed TryLock the path may belong to another instance
+// (or to a squatter) and must be left alone.
+func (l *unixSingleInstanceLock) Unlock() {
+	l.unlockOnce.Do(func() {
+		close(l.done)
+		if l.listener != nil {
+			l.listener.Close()
+			if l.socketPath != "" {
+				os.Remove(l.socketPath)
+			}
+		}
+	})
 }
 
 // acceptLoop handles incoming connections from second instances.
-func (l *darwinSingleInstanceLock) acceptLoop() {
+func (l *unixSingleInstanceLock) acceptLoop() {
 	log := logging.WithComponent("singleinstance")
 
 	for {
@@ -114,11 +151,11 @@ func (l *darwinSingleInstanceLock) acceptLoop() {
 }
 
 // handleConnection reads the command from a second instance.
-func (l *darwinSingleInstanceLock) handleConnection(conn net.Conn) {
+func (l *unixSingleInstanceLock) handleConnection(conn net.Conn) {
 	defer conn.Close()
 	log := logging.WithComponent("singleinstance")
 
-	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	scanner := bufio.NewScanner(conn)
 	// Limit scanner buffer to 2KB — no legitimate command exceeds this
 	scanner.Buffer(make([]byte, 2048), 2048)
@@ -147,20 +184,4 @@ func (l *darwinSingleInstanceLock) handleConnection(conn net.Conn) {
 
 	log.Info().Str("command", cmd).Msg("Command received from second instance")
 	fn(cmd)
-}
-
-// buildSocketPath returns the path for the instance lock socket.
-// Uses ~/Library/Application Support/Daak/ which is the standard macOS app data location.
-func (l *darwinSingleInstanceLock) buildSocketPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to get home directory: %w", err)
-	}
-
-	socketDir := filepath.Join(home, "Library", "Application Support", AppName)
-	if err := os.MkdirAll(socketDir, 0700); err != nil {
-		return "", fmt.Errorf("failed to create socket directory: %w", err)
-	}
-
-	return filepath.Join(socketDir, "instance.sock"), nil
 }
