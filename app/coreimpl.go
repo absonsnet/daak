@@ -328,7 +328,8 @@ func (a *extensionAuth) StartIncrementalConsent(req coreapi.StartIncrementalCons
 	// email pair is available, the grant is unverifiable and the tokens are
 	// refused — persisting them anyway could save one account's tokens under
 	// another account's name.
-	grantedStableID := oauth2.ExtractStableSubjectFromIDToken(tokens.IDToken)
+	// Set by the OAuth flow only from a validated ID token.
+	grantedStableID := tokens.StableSubject
 	expectedStableID := ""
 	if req.AccountID != "" {
 		expectedStableID, _ = a.app.accountStore.GetOAuthStableID(req.AccountID)

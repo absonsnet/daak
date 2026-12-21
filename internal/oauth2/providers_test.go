@@ -37,7 +37,7 @@ func TestGoogleProvider(t *testing.T) {
 // (a UI pass up to the auth URL — no live Google round-trip).
 func TestGoogleProviderAuthURLIncludesCalendarScope(t *testing.T) {
 	p := GoogleProvider()
-	u := buildAuthURL(p, "test-state", "test-challenge", 8080)
+	u := buildAuthURL(p, "test-state", "test-nonce", "test-challenge", 8080)
 	if !strings.Contains(u, "https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar") {
 		t.Errorf("auth URL = %q, want the scope parameter to include the calendar scope", u)
 	}

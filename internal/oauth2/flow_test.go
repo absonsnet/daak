@@ -2,7 +2,6 @@ package oauth2
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -138,20 +137,23 @@ func TestFailedFlowLeavesNoStaleSession(t *testing.T) {
 		m.CancelAuthFlow()
 	})
 
-	t.Run("state mismatch", func(t *testing.T) {
+	// A callback with the wrong state is ignored by the callback
+	// server (item #18): it must neither complete nor kill the flow.
+	// The flow is then cancelled, which must still clear the session.
+	t.Run("state mismatch ignored, cancel clears", func(t *testing.T) {
 		m := NewManager()
 		if _, err := m.StartAuthFlowWithProvider(context.Background(), testFlowProvider("https://token.example.com/token")); err != nil {
 			t.Fatalf("start flow: %v", err)
 		}
 		port := m.activeSession.RedirectPort
 
+		waitCtx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			_, _, err := m.WaitForCallback(context.Background())
+			_, _, err := m.WaitForCallback(waitCtx)
 			done <- err
 		}()
 
-		// Deliver a callback with the wrong state.
 		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/callback?code=some-code&state=wrong-state", port))
 		if err != nil {
 			t.Fatalf("deliver callback: %v", err)
@@ -160,34 +162,41 @@ func TestFailedFlowLeavesNoStaleSession(t *testing.T) {
 
 		select {
 		case err := <-done:
+			t.Fatalf("WaitForCallback returned (%v) on a wrong-state callback; it must keep waiting", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if !m.HasActiveSession() {
+			t.Fatal("wrong-state callback killed the flow: HasActiveSession = false")
+		}
+
+		cancel()
+		select {
+		case err := <-done:
 			if err == nil {
-				t.Fatal("WaitForCallback with wrong state: expected error, got nil")
-			}
-			if !strings.Contains(err.Error(), "state mismatch") {
-				t.Errorf("WaitForCallback error = %q, want a state mismatch error", err.Error())
+				t.Fatal("WaitForCallback after cancel: expected error, got nil")
 			}
 		case <-time.After(5 * time.Second):
-			t.Fatal("WaitForCallback did not return after callback delivery")
+			t.Fatal("WaitForCallback did not return after context cancel")
 		}
 
 		if m.HasActiveSession() {
-			t.Error("state-mismatch flow: HasActiveSession = true, want false (stale session left behind)")
+			t.Error("cancelled flow: HasActiveSession = true, want false (stale session left behind)")
 		}
 		if m.callbackServer != nil {
-			t.Error("state-mismatch flow: callbackServer != nil, want nil (stale server left behind)")
+			t.Error("cancelled flow: callbackServer != nil, want nil (stale server left behind)")
 		}
 		if _, err := m.StartAuthFlowWithProvider(context.Background(), testFlowProvider("https://token.example.com/token")); err != nil {
-			t.Fatalf("flow after state-mismatch flow: %v", err)
+			t.Fatalf("flow after cancelled flow: %v", err)
 		}
 		m.CancelAuthFlow()
 	})
 }
 
 func TestSuccessfulFlowClearsSession(t *testing.T) {
-	// Token endpoint stub: returns tokens whose ID token carries the email,
-	// so no userinfo call is needed.
-	idToken := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
-		base64.RawURLEncoding.EncodeToString([]byte(`{"email":"user@example.com"}`)) + ".sig"
+	// Token endpoint stub: returns tokens whose (properly signed) ID
+	// token carries the email, so no userinfo call is needed.
+	rig := newIDTokenTestRig(t)
+	idToken := signIDToken(t, rig.key, rig.claims())
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -201,7 +210,10 @@ func TestSuccessfulFlowClearsSession(t *testing.T) {
 	defer tokenSrv.Close()
 
 	m := NewManager()
-	if _, err := m.StartAuthFlowWithProvider(context.Background(), testFlowProvider(tokenSrv.URL)); err != nil {
+	provider := testFlowProvider(tokenSrv.URL)
+	provider.Issuers = rig.provider.Issuers
+	provider.JWKSURL = rig.provider.JWKSURL
+	if _, err := m.StartAuthFlowWithProvider(context.Background(), provider); err != nil {
 		t.Fatalf("start flow: %v", err)
 	}
 	state := m.activeSession.State
@@ -260,8 +272,9 @@ func TestSuccessfulFlowClearsSession(t *testing.T) {
 func TestWaitForCallbackDeferredClearDoesNotKillRetry(t *testing.T) {
 	exchangeStarted := make(chan struct{})
 	release := make(chan struct{})
-	idToken := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
-		base64.RawURLEncoding.EncodeToString([]byte(`{"email":"user@example.com"}`)) + ".sig"
+	// No ID token in the response: this test is about session
+	// clearing, and an unsigned token would now (correctly) fail
+	// validation and make the old waiter return an error.
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(exchangeStarted)
 		<-release
@@ -271,7 +284,6 @@ func TestWaitForCallbackDeferredClearDoesNotKillRetry(t *testing.T) {
 			"refresh_token": "refresh-new",
 			"expires_in":    3600,
 			"token_type":    "Bearer",
-			"id_token":      idToken,
 		})
 	}))
 	defer tokenSrv.Close()
@@ -405,10 +417,15 @@ func TestExpiryFromNow_MissingExpiryDefaultsToOneHour(t *testing.T) {
 	}
 }
 
-func testIDTokenWithoutEmail(t *testing.T) string {
+// testIDTokenWithoutEmail returns a validly signed ID token with no
+// email claim, plus the provider trust anchors that validate it.
+func testIDTokenWithoutEmail(t *testing.T) (string, ProviderConfig) {
 	t.Helper()
-	return base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
-		base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"12345"}`)) + ".sig"
+	rig := newIDTokenTestRig(t)
+	claims := rig.claims()
+	delete(claims, "email")
+	delete(claims, "email_verified")
+	return signIDToken(t, rig.key, claims), rig.provider
 }
 
 // TestUserinfoEndpointForProvider_ExtensionSlots is the regression test for
@@ -464,7 +481,7 @@ func TestUserinfoEndpointForProvider_ExtensionSlots(t *testing.T) {
 // provider" because the fallback matched only the exact mail names.
 func TestGetUserEmail_ExtensionProviderFallsBackToUserinfo(t *testing.T) {
 	m := NewManager()
-	idToken := testIDTokenWithoutEmail(t)
+	idToken, anchors := testIDTokenWithoutEmail(t)
 
 	t.Run("google-contacts resolves userinfo by provider family", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -483,9 +500,10 @@ func TestGetUserEmail_ExtensionProviderFallsBackToUserinfo(t *testing.T) {
 		googleUserinfoURL = srv.URL
 		defer func() { googleUserinfoURL = old }()
 
-		email, err := m.getUserEmail(
-			ProviderConfig{Name: "google-contacts"},
-			&TokenResponse{AccessToken: "access-123", IDToken: idToken},
+		provider := anchors
+		provider.Name = "google-contacts"
+		email, err := m.getUserEmail(context.Background(), provider,
+			&TokenResponse{AccessToken: "access-123", IDToken: idToken}, "test-nonce",
 		)
 		if err != nil {
 			t.Fatalf("getUserEmail(google-contacts) error: %v", err)
@@ -506,9 +524,10 @@ func TestGetUserEmail_ExtensionProviderFallsBackToUserinfo(t *testing.T) {
 		microsoftUserinfoURL = srv.URL
 		defer func() { microsoftUserinfoURL = old }()
 
-		email, err := m.getUserEmail(
-			ProviderConfig{Name: "microsoft-contacts"},
-			&TokenResponse{AccessToken: "access-123", IDToken: idToken},
+		provider := anchors
+		provider.Name = "microsoft-contacts"
+		email, err := m.getUserEmail(context.Background(), provider,
+			&TokenResponse{AccessToken: "access-123", IDToken: idToken}, "test-nonce",
 		)
 		if err != nil {
 			t.Fatalf("getUserEmail(microsoft-contacts) error: %v", err)
@@ -519,8 +538,10 @@ func TestGetUserEmail_ExtensionProviderFallsBackToUserinfo(t *testing.T) {
 	})
 
 	t.Run("id token email still wins over userinfo", func(t *testing.T) {
-		idWithEmail := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`)) + "." +
-			base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"12345","email":"idtoken@example.com"}`)) + ".sig"
+		rig := newIDTokenTestRig(t)
+		claims := rig.claims()
+		claims["email"] = "idtoken@example.com"
+		idWithEmail := signIDToken(t, rig.key, claims)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			t.Error("userinfo must not be called when the ID token carries email")
 			w.Header().Set("Content-Type", "application/json")
@@ -528,9 +549,11 @@ func TestGetUserEmail_ExtensionProviderFallsBackToUserinfo(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		email, err := m.getUserEmail(
-			ProviderConfig{Name: "google-contacts", UserinfoEndpoint: srv.URL},
-			&TokenResponse{AccessToken: "access-123", IDToken: idWithEmail},
+		provider := rig.provider
+		provider.Name = "google-contacts"
+		provider.UserinfoEndpoint = srv.URL
+		email, err := m.getUserEmail(context.Background(), provider,
+			&TokenResponse{AccessToken: "access-123", IDToken: idWithEmail}, "test-nonce",
 		)
 		if err != nil {
 			t.Fatalf("getUserEmail error: %v", err)
@@ -541,9 +564,10 @@ func TestGetUserEmail_ExtensionProviderFallsBackToUserinfo(t *testing.T) {
 	})
 
 	t.Run("unsupported provider still errors", func(t *testing.T) {
-		_, err := m.getUserEmail(
-			ProviderConfig{Name: "custom"},
-			&TokenResponse{AccessToken: "access-123", IDToken: idToken},
+		provider := anchors
+		provider.Name = "custom"
+		_, err := m.getUserEmail(context.Background(), provider,
+			&TokenResponse{AccessToken: "access-123", IDToken: idToken}, "test-nonce",
 		)
 		if err == nil {
 			t.Error("getUserEmail(custom) = nil error, want error")

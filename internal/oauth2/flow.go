@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 type AuthSession struct {
 	Provider       string          `json:"provider"`
 	State          string          `json:"state"`
+	Nonce          string          `json:"nonce"`        // OIDC nonce, empty without openid scope
 	CodeVerifier   string          `json:"codeVerifier"` // PKCE
 	RedirectPort   int             `json:"redirectPort"`
 	CreatedAt      time.Time       `json:"createdAt"`
@@ -36,6 +38,11 @@ type TokenResponse struct {
 	ExpiresIn    int    `json:"expires_in"` // Seconds until expiry
 	Scope        string `json:"scope"`
 	IDToken      string `json:"id_token,omitempty"` // OpenID Connect
+	// StableSubject is the immutable account identity ("<tid>:<oid>")
+	// taken from the ID token AFTER validation in WaitForCallback.
+	// Empty when the provider issues no such identity or the token
+	// could not be validated. Never populated from unvalidated claims.
+	StableSubject string `json:"-"`
 }
 
 // DefaultTokenLifetimeSeconds is the assumed lifetime for a token whose
@@ -143,8 +150,20 @@ func (m *Manager) startAuthFlowInternal(ctx context.Context, providerName string
 		return "", fmt.Errorf("failed to generate state: %w", err)
 	}
 
-	// Start callback server
-	server := NewCallbackServer()
+	// OIDC nonce: sent whenever the flow asks for an ID token (openid
+	// scope, which every shipped provider requests) and checked
+	// against the returned token, binding it to this sign-in attempt.
+	nonce := ""
+	if hasScope(provider.Scopes, "openid") {
+		nonce, err = generateState()
+		if err != nil {
+			return "", fmt.Errorf("failed to generate nonce: %w", err)
+		}
+	}
+
+	// Start callback server. It only accepts the callback carrying
+	// this flow's state; anything else is ignored (item #18).
+	server := NewCallbackServer(state)
 	port, err := server.Start(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to start callback server: %w", err)
@@ -155,6 +174,7 @@ func (m *Manager) startAuthFlowInternal(ctx context.Context, providerName string
 	m.activeSession = &AuthSession{
 		Provider:       providerName,
 		State:          state,
+		Nonce:          nonce,
 		CodeVerifier:   verifier,
 		RedirectPort:   port,
 		CreatedAt:      time.Now(),
@@ -162,7 +182,7 @@ func (m *Manager) startAuthFlowInternal(ctx context.Context, providerName string
 	}
 
 	// Build authorization URL
-	authURL := buildAuthURL(provider, state, challenge, port)
+	authURL := buildAuthURL(provider, state, nonce, challenge, port)
 
 	m.log.Info().
 		Str("provider", providerName).
@@ -235,9 +255,17 @@ func (m *Manager) WaitForCallback(ctx context.Context) (*TokenResponse, string, 
 		return nil, "", fmt.Errorf("token exchange failed: %w", err)
 	}
 
-	// Get user email
-	email, err := m.getUserEmail(provider, tokens)
+	// Get user email from the validated ID token, or userinfo. A
+	// token that fails validation is a hard failure: its claims were
+	// about to decide which account these tokens belong to, and
+	// proceeding (even via userinfo) would hide a wrong or forged
+	// token. Only an unavailable-keys / no-ID-token outcome falls
+	// back, and then no claim is trusted.
+	email, err := m.getUserEmail(ctx, provider, tokens, session.Nonce)
 	if err != nil {
+		if errors.Is(err, errIDTokenRejected) {
+			return nil, "", fmt.Errorf("ID token validation failed: %w", err)
+		}
 		m.log.Warn().Err(err).Msg("Failed to get user email from tokens")
 		email = "" // Non-fatal, will need to be provided by user
 	}
@@ -489,14 +517,37 @@ func userinfoEndpointForProvider(provider ProviderConfig) (string, error) {
 	}
 }
 
-// getUserEmail extracts the user's email from ID token or calls userinfo endpoint
-func (m *Manager) getUserEmail(provider ProviderConfig, tokens *TokenResponse) (string, error) {
-	// Try to extract from ID token first (if present)
+// getUserEmail resolves the signed-in email. The ID token's email
+// claim is used only after validateIDToken passes (signature, issuer,
+// audience, expiry, nonce, email_verified); the validated stable
+// subject is recorded on tokens at the same time. Outcomes:
+//
+//   - Valid token with email: that email.
+//   - Valid token without email, no ID token at all (some custom
+//     providers issue none), or signing keys unavailable: fall back to
+//     the userinfo endpoint, trusting no claim. The absence of an ID
+//     token from a shipped provider is logged, not silently accepted
+//     as identity proof — userinfo over TLS with the access token is
+//     the proof in that case.
+//   - Token fails validation: errIDTokenRejected, no fallback.
+func (m *Manager) getUserEmail(ctx context.Context, provider ProviderConfig, tokens *TokenResponse, nonce string) (string, error) {
 	if tokens.IDToken != "" {
-		email, err := extractEmailFromIDToken(tokens.IDToken)
-		if err == nil && email != "" {
-			return email, nil
+		claims, err := m.validateIDToken(ctx, provider, tokens.IDToken, nonce)
+		switch {
+		case err == nil:
+			tokens.StableSubject = claims.stableSubject()
+			if claims.Email != "" {
+				return claims.Email, nil
+			}
+		case errors.Is(err, errIDTokenKeysUnavailable):
+			m.log.Warn().Err(err).Str("provider", provider.Name).
+				Msg("Could not obtain ID token signing keys; ignoring ID token claims and using userinfo")
+		default:
+			return "", fmt.Errorf("%w: %v", errIDTokenRejected, err)
 		}
+	} else {
+		m.log.Warn().Str("provider", provider.Name).
+			Msg("Token response carried no ID token; using userinfo for the account email")
 	}
 
 	// Fall back to userinfo endpoint. Custom (OIDC-discovered) providers supply their
@@ -506,7 +557,7 @@ func (m *Manager) getUserEmail(provider ProviderConfig, tokens *TokenResponse) (
 		return "", err
 	}
 
-	req, err := http.NewRequest("GET", userinfoURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", userinfoURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -547,7 +598,7 @@ func (m *Manager) getUserEmail(provider ProviderConfig, tokens *TokenResponse) (
 }
 
 // buildAuthURL constructs the authorization URL with all required parameters
-func buildAuthURL(provider ProviderConfig, state, codeChallenge string, port int) string {
+func buildAuthURL(provider ProviderConfig, state, nonce, codeChallenge string, port int) string {
 	redirectURI := fmt.Sprintf("http://localhost:%d/callback", port)
 
 	params := url.Values{
@@ -581,6 +632,9 @@ func buildAuthURL(provider ProviderConfig, state, codeChallenge string, port int
 		params.Set("prompt", "consent")
 	case strings.HasPrefix(provider.Name, "microsoft"):
 		params.Set("prompt", "select_account")
+	}
+	if nonce != "" {
+		params.Set("nonce", nonce)
 	}
 	if provider.LoginHint != "" {
 		// Pre-fill the account picker — Google and Microsoft both honor
@@ -617,59 +671,11 @@ func generateState() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// decodeIDTokenClaims decodes a JWT ID token's payload into out. No signature
-// verification — we trust the token endpoint we just exchanged with over TLS.
-func decodeIDTokenClaims(idToken string, out interface{}) error {
-	parts := strings.Split(idToken, ".")
-	if len(parts) != 3 {
-		return fmt.Errorf("invalid ID token format")
-	}
-	// Decode payload (second part)
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		// Try standard base64 with padding
-		payload, err = base64.StdEncoding.DecodeString(parts[1] + "==")
-		if err != nil {
-			return fmt.Errorf("failed to decode ID token payload: %w", err)
+func hasScope(scopes []string, want string) bool {
+	for _, scope := range scopes {
+		if scope == want {
+			return true
 		}
 	}
-	if err := json.Unmarshal(payload, out); err != nil {
-		return fmt.Errorf("failed to parse ID token claims: %w", err)
-	}
-	return nil
-}
-
-// extractEmailFromIDToken extracts the email claim from a JWT ID token.
-func extractEmailFromIDToken(idToken string) (string, error) {
-	var claims struct {
-		Email string `json:"email"`
-	}
-	if err := decodeIDTokenClaims(idToken, &claims); err != nil {
-		return "", err
-	}
-	return claims.Email, nil
-}
-
-// ExtractStableSubjectFromIDToken returns a stable, immutable account identity
-// from the ID token for incremental-consent validation. Microsoft ID tokens
-// carry `oid` (object ID) + `tid` (tenant ID) which — unlike email/UPN/primary
-// SMTP — never change and are identical across the mail and calendar/contacts
-// OAuth clients of the same account. Returns "<tid>:<oid>" when both are present,
-// otherwise "" (Google and others fall back to the email compare, whose email
-// claim is stable). Never fails: an empty/unparseable token yields "".
-func ExtractStableSubjectFromIDToken(idToken string) string {
-	if idToken == "" {
-		return ""
-	}
-	var claims struct {
-		OID string `json:"oid"`
-		TID string `json:"tid"`
-	}
-	if err := decodeIDTokenClaims(idToken, &claims); err != nil {
-		return ""
-	}
-	if claims.OID == "" || claims.TID == "" {
-		return ""
-	}
-	return claims.TID + ":" + claims.OID
+	return false
 }

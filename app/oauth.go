@@ -120,7 +120,8 @@ func (a *App) persistOAuthStableID(accountID string, tokens *oauth2.TokenRespons
 	if tokens == nil {
 		return
 	}
-	stableID := oauth2.ExtractStableSubjectFromIDToken(tokens.IDToken)
+	// Set by the OAuth flow only from a validated ID token.
+	stableID := tokens.StableSubject
 	if stableID == "" {
 		return
 	}

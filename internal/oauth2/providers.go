@@ -15,6 +15,12 @@ type ProviderConfig struct {
 	//                         providers discovered via OIDC so the account email can
 	//                         be fetched. Shipped providers (google/microsoft) leave
 	//                         this empty and use their hardcoded userinfo URLs.
+	Issuers []string // Accepted ID-token issuers for validation. An entry may
+	//                       contain "{tid}", substituted with the token's tid claim
+	//                       (Microsoft per-tenant issuers). Empty for custom
+	//                       providers, whose anchors come from OIDC discovery.
+	JWKSURL string // Provider JWKS endpoint for ID-token signature checks.
+	//                       Empty for custom providers (discovered, as above).
 	LoginHint string // Optional: pre-fill the account picker (`login_hint`).
 	//                       Used by the Contacts extension's write-access flow
 	//                       to constrain the user to a specific email address
@@ -28,6 +34,8 @@ func GoogleProvider() ProviderConfig {
 		DisplayName: "Google",
 		AuthURL:     "https://accounts.google.com/o/oauth2/v2/auth",
 		TokenURL:    "https://oauth2.googleapis.com/token",
+		Issuers:     []string{"https://accounts.google.com", "accounts.google.com"},
+		JWKSURL:     "https://www.googleapis.com/oauth2/v3/certs",
 		Scopes: []string{
 			"https://mail.google.com/",                                // Full Gmail access (IMAP/SMTP)
 			"https://www.googleapis.com/auth/calendar",                // Calendar (extension reuses the linked account's grant — no separate calendar link)
@@ -50,6 +58,8 @@ func MicrosoftProvider() ProviderConfig {
 		// Use "common" tenant for both personal and work/school accounts
 		AuthURL:  "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
 		TokenURL: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+		Issuers:  []string{"https://login.microsoftonline.com/{tid}/v2.0"},
+		JWKSURL:  "https://login.microsoftonline.com/common/discovery/v2.0/keys",
 		Scopes: []string{
 			"https://outlook.office.com/IMAP.AccessAsUser.All", // IMAP access
 			"https://outlook.office.com/SMTP.Send",             // SMTP send
@@ -71,6 +81,8 @@ func GoogleContactsOnlyProvider() ProviderConfig {
 		DisplayName: "Google Contacts",
 		AuthURL:     "https://accounts.google.com/o/oauth2/v2/auth",
 		TokenURL:    "https://oauth2.googleapis.com/token",
+		Issuers:     []string{"https://accounts.google.com", "accounts.google.com"},
+		JWKSURL:     "https://www.googleapis.com/oauth2/v3/certs",
 		Scopes: []string{
 			"https://www.googleapis.com/auth/contacts.readonly", // Full contacts read access
 			"https://www.googleapis.com/auth/contacts",          // Contacts write access (save new recipients on send)
@@ -92,6 +104,8 @@ func GoogleCalendarProvider() ProviderConfig {
 		DisplayName: "Google Calendar",
 		AuthURL:     "https://accounts.google.com/o/oauth2/v2/auth",
 		TokenURL:    "https://oauth2.googleapis.com/token",
+		Issuers:     []string{"https://accounts.google.com", "accounts.google.com"},
+		JWKSURL:     "https://www.googleapis.com/oauth2/v3/certs",
 		Scopes: []string{
 			"https://www.googleapis.com/auth/calendar",       // Full Calendar API access (read + write)
 			"https://www.googleapis.com/auth/userinfo.email", // Get user's email address
@@ -111,6 +125,8 @@ func MicrosoftCalendarProvider() ProviderConfig {
 		DisplayName: "Outlook Calendar",
 		AuthURL:     "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
 		TokenURL:    "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+		Issuers:     []string{"https://login.microsoftonline.com/{tid}/v2.0"},
+		JWKSURL:     "https://login.microsoftonline.com/common/discovery/v2.0/keys",
 		Scopes: []string{
 			"https://graph.microsoft.com/Calendars.ReadWrite", // Calendar CRUD via Graph
 			"offline_access", // Refresh tokens
@@ -129,6 +145,8 @@ func MicrosoftContactsOnlyProvider() ProviderConfig {
 		DisplayName: "Microsoft Contacts",
 		AuthURL:     "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
 		TokenURL:    "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+		Issuers:     []string{"https://login.microsoftonline.com/{tid}/v2.0"},
+		JWKSURL:     "https://login.microsoftonline.com/common/discovery/v2.0/keys",
 		Scopes: []string{
 			"https://graph.microsoft.com/Contacts.Read",      // Contacts read access
 			"https://graph.microsoft.com/Contacts.ReadWrite", // Contacts write access (save new recipients on send)
