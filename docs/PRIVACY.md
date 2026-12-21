@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last Updated: November 21, 2026**
+**Last Updated: December 21, 2026**
 
 Daak is an open-source desktop email client by ABSONS Technologies. The official Daak project page is https://github.com/absonsnet/daak
 
@@ -65,7 +65,7 @@ Daak only connects to services you explicitly configure: your email provider (vi
 
 ## Data Security
 
-Your data security depends on: (1) your device security — Daak stores data locally, so your device's security measures (disk encryption, password protection) protect your email data; (2) secure connections — all connections to email servers use TLS/SSL encryption; (3) system keyring — sensitive credentials are stored in your operating system's secure credential storage; (4) no cloud exposure — your data is never transmitted to our servers because we don't operate any.
+Your data security depends on: (1) your device security — Daak stores data locally, so your device's security measures (disk encryption, password protection) protect your email data; (2) secure connections — connections to email servers use TLS/SSL encryption by default, and Daak will not silently fall back to an unencrypted connection; an unencrypted connection is only used if you explicitly choose that setting for an account; (3) credential storage — sensitive credentials are stored in your operating system's secure credential storage where available, otherwise encrypted with a random key stored in Daak's local data directory; (4) no cloud exposure — your data is never transmitted to our servers because we don't operate any.
 
 ## Data Retention and Deletion
 
