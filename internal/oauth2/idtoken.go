@@ -255,6 +255,9 @@ type jwk struct {
 }
 
 func (m *Manager) fetchJWKS(ctx context.Context, jwksURL string) ([]jwk, error) {
+	if err := ValidateOAuthEndpoint("JWKS endpoint", jwksURL); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURL, nil)
 	if err != nil {
 		return nil, err

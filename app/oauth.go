@@ -312,6 +312,15 @@ func (a *App) StartCustomOAuthFlow(authURL, tokenURL, userinfoURL string, scopes
 	if authURL == "" || tokenURL == "" || clientID == "" {
 		return fmt.Errorf("custom OAuth requires authorization URL, token URL, and client ID")
 	}
+	// Transport policy (upstream item #17): custom endpoints must use
+	// https, http only on loopback. Checked here at setup — before the
+	// pending provider is stashed — and again inside the OAuth manager
+	// at flow start, code exchange and every refresh, so a stored
+	// pre-policy http config fails clearly at re-authorization too
+	// instead of sending the code or refresh token in clear text.
+	if err := oauth2.ValidateCustomOAuthEndpoints(authURL, tokenURL, userinfoURL); err != nil {
+		return err
+	}
 
 	provider := &oauth2.ProviderConfig{
 		Name:             customOAuthProviderName,
@@ -429,6 +438,9 @@ func (a *App) CompleteCustomOAuthAccountSetup(config account.AccountConfig) (*ac
 		return nil, fmt.Errorf("pending OAuth tokens were not issued by the custom OAuth flow - please restart the sign-in process")
 	}
 	provider := a.pendingCustomProvider
+	if err := oauth2.ValidateProviderEndpoints(*provider); err != nil {
+		return nil, err
+	}
 
 	config.AuthType = account.AuthOAuth2
 

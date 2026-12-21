@@ -86,7 +86,8 @@ func NewManager() *Manager {
 	return &Manager{
 		log: logging.WithComponent("oauth2"),
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout:       30 * time.Second,
+			CheckRedirect: checkOAuthRedirect,
 		},
 	}
 }
@@ -123,6 +124,14 @@ func (m *Manager) StartAuthFlowWithProvider(ctx context.Context, provider *Provi
 // existing session, which killed the first flow's callback server and
 // surfaced a generic oauth:error to its waiter (audit finding 24).
 func (m *Manager) startAuthFlowInternal(ctx context.Context, providerName string, provider ProviderConfig, customConfig *ProviderConfig) (string, error) {
+	// Transport policy (item #17): refuse to start a flow against a
+	// clear-text endpoint before any session or callback server
+	// exists, so a stored pre-policy http config fails clearly here
+	// (re-authorization included) instead of in the browser.
+	if err := ValidateProviderEndpoints(provider); err != nil {
+		return "", err
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -359,6 +368,14 @@ func (m *Manager) RefreshToken(providerName, refreshToken string) (*TokenRespons
 // ProviderConfig. Used by the extension Auth Broker to refresh tokens issued
 // under non-mail client configurations (e.g., google-extensions).
 func (m *Manager) RefreshTokenWithProvider(provider ProviderConfig, refreshToken string) (*TokenResponse, error) {
+	// Transport policy (item #17), checked on every refresh: a
+	// provider stored before the policy must fail here with a clear
+	// error rather than send the refresh token and client secret in
+	// clear text. The stored configuration is left untouched.
+	if err := ValidateProviderEndpoints(provider); err != nil {
+		return nil, err
+	}
+
 	data := url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {refreshToken},
@@ -430,6 +447,10 @@ func (m *Manager) HasActiveSession() bool {
 
 // exchangeCode exchanges an authorization code for tokens
 func (m *Manager) exchangeCode(provider ProviderConfig, code, codeVerifier string, port int) (*TokenResponse, error) {
+	if err := ValidateOAuthEndpoint("token endpoint", provider.TokenURL); err != nil {
+		return nil, err
+	}
+
 	redirectURI := fmt.Sprintf("http://localhost:%d/callback", port)
 
 	data := url.Values{
@@ -554,6 +575,9 @@ func (m *Manager) getUserEmail(ctx context.Context, provider ProviderConfig, tok
 	// own endpoint; shipped providers use their well-known URLs.
 	userinfoURL, err := userinfoEndpointForProvider(provider)
 	if err != nil {
+		return "", err
+	}
+	if err := ValidateOAuthEndpoint("userinfo endpoint", userinfoURL); err != nil {
 		return "", err
 	}
 

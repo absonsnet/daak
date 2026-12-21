@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/absonsnet/daak/internal/oauth2"
 	gokeyring "github.com/zalando/go-keyring"
 )
 
@@ -58,6 +59,14 @@ func (s *Store) SetCustomOAuthProvider(accountID string, cfg CustomOAuthProvider
 	if cfg.AuthURL == "" || cfg.TokenURL == "" || cfg.ClientID == "" {
 		return fmt.Errorf("credentials: custom OAuth provider requires auth URL, token URL, and client ID")
 	}
+	// Transport policy (upstream item #17): never persist a new
+	// clear-text custom provider. Records stored before the policy
+	// are left exactly as they are — GetCustomOAuthProvider still
+	// returns them and the OAuth manager refuses them at use time
+	// with a clear https error.
+	if err := oauth2.ValidateCustomOAuthEndpoints(cfg.AuthURL, cfg.TokenURL, cfg.UserinfoEndpoint); err != nil {
+		return err
+	}
 
 	payload, err := json.Marshal(cfg)
 	if err != nil {
@@ -104,7 +113,7 @@ func (s *Store) GetCustomOAuthProvider(accountID string) (CustomOAuthProvider, b
 	}
 
 	if s.keyringEnabled {
-		payload, kerr := keyringGet(customOAuthProviderKeyringPrefix+accountID)
+		payload, kerr := keyringGet(customOAuthProviderKeyringPrefix + accountID)
 		if kerr == nil {
 			var cfg CustomOAuthProvider
 			if jerr := json.Unmarshal([]byte(payload), &cfg); jerr != nil {
@@ -145,7 +154,7 @@ func (s *Store) GetCustomOAuthProvider(accountID string) (CustomOAuthProvider, b
 // DeleteCustomOAuthProvider removes any stored custom provider config. Idempotent.
 func (s *Store) DeleteCustomOAuthProvider(accountID string) error {
 	if s.keyringEnabled {
-		_ = keyringDelete(customOAuthProviderKeyringPrefix+accountID)
+		_ = keyringDelete(customOAuthProviderKeyringPrefix + accountID)
 	}
 	s.clearCustomOAuthProviderDB(accountID)
 	return nil
