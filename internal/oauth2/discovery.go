@@ -18,6 +18,8 @@ type OIDCDiscovery struct {
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	UserinfoEndpoint      string `json:"userinfo_endpoint"`
+	Issuer                string `json:"issuer"`
+	JWKSURI               string `json:"jwks_uri"`
 }
 
 // discoveryPaths are tried in order: OIDC Discovery first, then RFC 8414's OAuth

@@ -2,7 +2,9 @@ package oauth2
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
+	"html"
 	"net"
 	"net/http"
 	"sync"
@@ -23,21 +25,30 @@ type CallbackResult struct {
 
 // CallbackServer is a temporary HTTP server that handles OAuth callbacks
 type CallbackServer struct {
-	log      zerolog.Logger
-	server   *http.Server
-	listener net.Listener
-	resultCh chan CallbackResult
-	done     chan struct{}
-	mu       sync.Mutex
-	started  bool
+	log zerolog.Logger
+	// expectedState is the state value issued with the authorization
+	// request. Requests carrying any other state (or none) are ignored:
+	// the loopback port is reachable by any local process or web page,
+	// and before this check the first request to arrive completed the
+	// flow, so a stray request killed the genuine sign-in (upstream
+	// Aerion v0.3.7 security item #18).
+	expectedState string
+	server        *http.Server
+	listener      net.Listener
+	resultCh      chan CallbackResult
+	done          chan struct{}
+	mu            sync.Mutex
+	started       bool
 }
 
-// NewCallbackServer creates a new OAuth callback server
-func NewCallbackServer() *CallbackServer {
+// NewCallbackServer creates a new OAuth callback server that only
+// accepts the callback carrying expectedState.
+func NewCallbackServer(expectedState string) *CallbackServer {
 	return &CallbackServer{
-		log:      logging.WithComponent("oauth2-callback"),
-		resultCh: make(chan CallbackResult, 1),
-		done:     make(chan struct{}),
+		log:           logging.WithComponent("oauth2-callback"),
+		expectedState: expectedState,
+		resultCh:      make(chan CallbackResult, 1),
+		done:          make(chan struct{}),
 	}
 }
 
@@ -152,6 +163,19 @@ func (s *CallbackServer) Stop() {
 func (s *CallbackServer) handleCallback(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
+	// Ignore anything that is not the genuine callback for this flow:
+	// wrong or missing state means the request did not come from the
+	// provider redirect we are waiting for. Keep waiting (the existing
+	// timeout still applies) instead of letting it complete or kill
+	// the sign-in. The reply carries no reflected request data.
+	if subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(s.expectedState)) != 1 {
+		s.log.Warn().Msg("Ignoring OAuth callback request with unexpected state")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, waitingPageHTML)
+		return
+	}
+
 	result := CallbackResult{
 		Code:             query.Get("code"),
 		State:            query.Get("state"),
@@ -175,7 +199,10 @@ func (s *CallbackServer) handleCallback(w http.ResponseWriter, r *http.Request) 
 			Msg("OAuth callback received error")
 
 		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintf(w, errorPageHTML, result.Error, result.ErrorDescription)
+		// Escape the provider-supplied error text: it comes from the
+		// callback query string, so reflecting it unescaped was a
+		// reflected XSS on this loopback page (item #18).
+		fmt.Fprintf(w, errorPageHTML, html.EscapeString(result.Error), html.EscapeString(result.ErrorDescription))
 		return
 	}
 
