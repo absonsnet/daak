@@ -143,12 +143,26 @@ func (enc *Encryptor) EncryptMessage(accountID, fromEmail string, recipientEmail
 		return nil, fmt.Errorf("failed to look up recipient certificates: %w", err)
 	}
 
-	// Check that all recipients have certs
-	var missing []string
+	// Check that all recipients have trusted certs. Encryption was
+	// requested, so any recipient without one fails the send: mail is
+	// never encrypted to an unverified certificate and never silently
+	// sent unencrypted instead.
+	var missing, untrustedOnly []string
 	for _, email := range recipientEmails {
-		if _, ok := certPEMs[email]; !ok {
+		if _, ok := certPEMs[email]; ok {
+			continue
+		}
+		if cached, err := enc.store.GetSenderCerts(email); err == nil && len(cached) > 0 {
+			untrustedOnly = append(untrustedOnly, email)
+		} else {
 			missing = append(missing, email)
 		}
+	}
+	if len(untrustedOnly) > 0 && len(missing) > 0 {
+		return nil, fmt.Errorf("no trusted certificate for: %v (only untrusted or expired certificates are cached); no certificate for: %v", untrustedOnly, missing)
+	}
+	if len(untrustedOnly) > 0 {
+		return nil, fmt.Errorf("no trusted certificate for: %v (only untrusted or expired certificates are cached)", untrustedOnly)
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("no certificate for: %v", missing)

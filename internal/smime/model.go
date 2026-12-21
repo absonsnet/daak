@@ -7,12 +7,12 @@ import "time"
 type SignatureStatus string
 
 const (
-	StatusNone          SignatureStatus = ""              // Not S/MIME
-	StatusSigned        SignatureStatus = "signed"        // Valid signature, trusted chain
-	StatusInvalid       SignatureStatus = "invalid"       // Signature does not verify
+	StatusNone          SignatureStatus = ""               // Not S/MIME
+	StatusSigned        SignatureStatus = "signed"         // Valid signature, trusted chain
+	StatusInvalid       SignatureStatus = "invalid"        // Signature does not verify
 	StatusUnknownSigner SignatureStatus = "unknown_signer" // Valid sig, untrusted CA
-	StatusSelfSigned    SignatureStatus = "self_signed"   // Valid sig, self-signed cert
-	StatusExpiredCert   SignatureStatus = "expired_cert"  // Valid sig, expired cert
+	StatusSelfSigned    SignatureStatus = "self_signed"    // Valid sig, self-signed cert
+	StatusExpiredCert   SignatureStatus = "expired_cert"   // Valid sig, expired cert
 )
 
 // Certificate represents a user's imported S/MIME certificate
@@ -32,18 +32,34 @@ type Certificate struct {
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
+// SenderCertTrust records how much a cached sender certificate is
+// trusted. Only TrustTrusted certificates may be used to encrypt mail:
+// a certificate collected from a signed message is trusted only when
+// its chain validated against the system roots at collection time, or
+// when the user explicitly imported it from a file. Certificates
+// cached before trust was recorded are TrustUnknown and stay unusable
+// for encryption until a new signed message re-validates them.
+type SenderCertTrust string
+
+const (
+	TrustUnknown   SenderCertTrust = "unknown"   // Cached before trust was recorded; not yet re-validated
+	TrustUntrusted SenderCertTrust = "untrusted" // Seen, but chain did not validate (incl. self-signed)
+	TrustTrusted   SenderCertTrust = "trusted"   // Chain-validated, or explicitly imported by the user
+)
+
 // SenderCert represents a cached public certificate from a signed message sender
 type SenderCert struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	Subject      string    `json:"subject"`
-	Issuer       string    `json:"issuer"`
-	SerialNumber string    `json:"serialNumber"`
-	Fingerprint  string    `json:"fingerprint"`
-	NotBefore    time.Time `json:"notBefore"`
-	NotAfter     time.Time `json:"notAfter"`
-	CollectedAt  time.Time `json:"collectedAt"`
-	LastSeenAt   time.Time `json:"lastSeenAt"`
+	ID           string          `json:"id"`
+	Email        string          `json:"email"`
+	Subject      string          `json:"subject"`
+	Issuer       string          `json:"issuer"`
+	SerialNumber string          `json:"serialNumber"`
+	Fingerprint  string          `json:"fingerprint"`
+	NotBefore    time.Time       `json:"notBefore"`
+	NotAfter     time.Time       `json:"notAfter"`
+	TrustState   SenderCertTrust `json:"trustState"`
+	CollectedAt  time.Time       `json:"collectedAt"`
+	LastSeenAt   time.Time       `json:"lastSeenAt"`
 }
 
 // SignatureResult holds the verification result for a message

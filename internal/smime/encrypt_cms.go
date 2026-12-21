@@ -1,7 +1,9 @@
 package smime
 
 import (
+	"crypto/rsa"
 	"crypto/x509"
+	"fmt"
 	"sync"
 
 	"go.mozilla.org/pkcs7"
@@ -33,6 +35,14 @@ var encryptMu sync.Mutex
 // encryptCMS encrypts content to the given recipient certificates with the
 // requested content cipher and returns DER EnvelopedData.
 func encryptCMS(content []byte, recipients []*x509.Certificate, alg int) ([]byte, error) {
+	// The pkcs7 library only supports RSA key transport and panics on
+	// any other recipient key type (for example an ECDSA certificate).
+	// Refuse cleanly instead of crashing the send path.
+	for _, recipient := range recipients {
+		if _, ok := recipient.PublicKey.(*rsa.PublicKey); !ok {
+			return nil, fmt.Errorf("unsupported recipient certificate key type %T: only RSA certificates can be used for S/MIME encryption", recipient.PublicKey)
+		}
+	}
 	encryptMu.Lock()
 	defer encryptMu.Unlock()
 	pkcs7.ContentEncryptionAlgorithm = alg

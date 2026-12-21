@@ -1858,4 +1858,50 @@ var migrations = []Migration{
 			);
 		`,
 	},
+	{
+		Version: 61,
+		SQL: `
+			-- Cached S/MIME sender certificates gain a trust state.
+			-- Until now every collected certificate was offered for
+			-- encryption, including self-signed and otherwise
+			-- untrusted signer certs, so mail could be encrypted to
+			-- an unverified certificate. From now on only 'trusted'
+			-- certs (chain-validated when collected, or explicitly
+			-- imported by the user) are used for encryption.
+			-- Existing rows were collected without any trust
+			-- recording, so they start as 'unknown' -- never
+			-- silently trusted -- and are excluded from encryption
+			-- until a new signed message from that signer
+			-- re-validates the certificate. Done as a table swap
+			-- (like v58/v59) rather than ADD COLUMN so re-applying
+			-- the migration cannot fail on a duplicate column; a
+			-- re-application resets trust to 'unknown', the
+			-- fail-safe direction. Nothing references
+			-- smime_sender_certs by foreign key.
+			CREATE TABLE smime_sender_certs_new (
+				id TEXT PRIMARY KEY,
+				email TEXT NOT NULL,
+				subject TEXT NOT NULL,
+				issuer TEXT NOT NULL,
+				serial_number TEXT NOT NULL,
+				fingerprint TEXT NOT NULL UNIQUE,
+				not_before DATETIME NOT NULL,
+				not_after DATETIME NOT NULL,
+				cert_pem TEXT NOT NULL,
+				collected_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				trust_state TEXT NOT NULL DEFAULT 'unknown'
+					CHECK (trust_state IN ('unknown', 'untrusted', 'trusted'))
+			);
+			INSERT INTO smime_sender_certs_new (id, email, subject, issuer, serial_number,
+				fingerprint, not_before, not_after, cert_pem, collected_at, last_seen_at, trust_state)
+			SELECT id, email, subject, issuer, serial_number,
+				fingerprint, not_before, not_after, cert_pem, collected_at, last_seen_at, 'unknown'
+			FROM smime_sender_certs;
+			DROP TABLE smime_sender_certs;
+			ALTER TABLE smime_sender_certs_new RENAME TO smime_sender_certs;
+			CREATE INDEX IF NOT EXISTS idx_smime_sender_certs_email ON smime_sender_certs(email);
+			CREATE INDEX IF NOT EXISTS idx_smime_sender_certs_fingerprint ON smime_sender_certs(fingerprint);
+		`,
+	},
 }
