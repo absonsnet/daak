@@ -40,12 +40,23 @@ func NewStore(db *sql.DB, dataDir string) (*Store, error) {
 		log.Warn().Msg("OS keyring not available, using encrypted database storage")
 	}
 
-	return &Store{
+	store := &Store{
 		db:             db,
 		encryptor:      encryptor,
 		keyringEnabled: keyringEnabled,
 		log:            log,
-	}, nil
+	}
+
+	// Re-encrypt any fallback values still under the pre-fix derived
+	// key. This runs whether or not the keyring is available now,
+	// because fallback ciphertexts may exist from when it was not.
+	// Failure must not brick startup: the legacy keys remain available
+	// for decryption and the migration retries on the next start.
+	if err := store.migrateLegacyCiphertexts(); err != nil {
+		log.Warn().Err(err).Msg("Legacy credential re-encryption did not complete; will retry on next start")
+	}
+
+	return store, nil
 }
 
 // testKeyring checks if the OS keyring is available and functional
