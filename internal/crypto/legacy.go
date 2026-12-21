@@ -2,9 +2,10 @@
 //
 // TODO: remove this file in a later version, once installs that predate
 // the Daak rename have had a chance to upgrade. The pre-rename key
-// derivation input is kept here only so Encryptor can still decrypt
-// values encrypted by the old build; new encryptions always use the new
-// derivation input. No other file may reference the old input.
+// derivation input is kept here only so Encryptor can still decrypt and
+// re-encrypt values encrypted by the old build during the random-key
+// migration; new encryptions always use the random key. No other file
+// may reference the old input.
 
 package crypto
 
