@@ -33,7 +33,13 @@ func Backoff(attempts int) time.Duration {
 //     must not retry forever.
 //   - Message-build failures: the stored bytes are fixed, rebuilding
 //     cannot succeed.
+//   - Signing/encryption failures ("message not sent", upstream #539
+//     item 5): a missing, expired or unusable certificate or key is
+//     a configuration problem the user must fix; the Outbox row fails
+//     at once with Retry, and the draft survives, instead of burning
+//     the attempt budget on automatic retries.
 var permanentMarkers = []string{
+	"message not sent",
 	"authentication failed",
 	"failed to login",
 	"login failed",

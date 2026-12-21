@@ -213,9 +213,23 @@ func (s *sendQueueService) QueueSend(accountID string, msg smtp.ComposeMessage, 
 		return QueueSendResult{}, fmt.Errorf("no recipients specified")
 	}
 	// Build once to catch unbuildable messages up front; the worker
-	// rebuilds at dispatch (signing/encryption happen there).
-	if _, err := msg.ToRFC822(); err != nil {
+	// rebuilds at dispatch.
+	rawBuilt, err := msg.ToRFC822()
+	if err != nil {
 		return QueueSendResult{}, fmt.Errorf("failed to build message: %w", err)
+	}
+	// Trial-apply the requested signing/encryption now, in the
+	// composer, before anything is saved or queued: if the user asked
+	// to sign or encrypt (toggle or "always" policy) and it cannot be
+	// done — no certificate or key, expired, missing private key,
+	// missing recipient certificate or key — QueueSend fails with the
+	// composer still open and its content intact, instead of queueing
+	// a plaintext snapshot that would fail (or worse, send) after the
+	// undo window (upstream #539 item 5). Dispatch re-applies the
+	// security to the queued snapshot, so a key removed during the
+	// undo window still fails closed there.
+	if _, err := s.ops.applySendSecurity(accountID, msg, rawBuilt); err != nil {
+		return QueueSendResult{}, err
 	}
 
 	// Assign the Message-ID once, here, at queue time. The stored

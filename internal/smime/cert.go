@@ -5,7 +5,23 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"time"
 )
+
+// certificateValidityError reports why cert cannot be used now, or nil
+// when now is inside its validity window. Signing or encrypting with
+// an expired or not-yet-valid certificate must fail closed (upstream
+// #539 item 5): the alternative is mail the recipient cannot trust or
+// decrypt, sent as if the requested security had been applied.
+func certificateValidityError(cert *x509.Certificate, now time.Time) error {
+	if now.Before(cert.NotBefore) {
+		return fmt.Errorf("certificate is not valid until %s", cert.NotBefore.Format("2 January 2006"))
+	}
+	if now.After(cert.NotAfter) {
+		return fmt.Errorf("certificate expired on %s", cert.NotAfter.Format("2 January 2006"))
+	}
+	return nil
+}
 
 // parseCertificateFromPEM parses the first certificate from PEM-encoded data
 func parseCertificateFromPEM(pemData string) (*x509.Certificate, error) {

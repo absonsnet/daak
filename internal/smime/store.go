@@ -188,6 +188,63 @@ func (s *Store) GetDefaultCertificate(accountID string) (*Certificate, string, e
 	return cert, certChainPEM, nil
 }
 
+// senderCertificate resolves the certificate to sign or encrypt-to-self
+// with for a sender identity: the identity-specific certificate when it
+// is inside its validity window, else the account default when that is.
+// It fails closed when neither is usable — no certificate configured, or
+// every candidate expired or not yet valid — so callers never fall back
+// to sending unsigned or unencrypted (upstream #539 item 5). Validity is
+// read from the parsed leaf certificate, not the stored columns.
+func (s *Store) senderCertificate(accountID, fromEmail string) (*Certificate, string, error) {
+	type candidate struct {
+		cert *Certificate
+		pem  string
+	}
+	var candidates []candidate
+	seen := map[string]bool{}
+	add := func(cert *Certificate, certPEM string) {
+		if cert != nil && !seen[cert.ID] {
+			seen[cert.ID] = true
+			candidates = append(candidates, candidate{cert, certPEM})
+		}
+	}
+	if fromEmail != "" {
+		cert, certPEM, err := s.GetCertificateByEmail(accountID, fromEmail)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to look up certificate for %s: %w", fromEmail, err)
+		}
+		add(cert, certPEM)
+	}
+	cert, certPEM, err := s.GetDefaultCertificate(accountID)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, "", fmt.Errorf("failed to look up default certificate: %w", err)
+	}
+	add(cert, certPEM)
+
+	if len(candidates) == 0 {
+		return nil, "", fmt.Errorf("no S/MIME certificate is configured for this account")
+	}
+	now := time.Now()
+	var firstErr error
+	for _, c := range candidates {
+		leaf, parseErr := parseCertificateFromPEM(c.pem)
+		if parseErr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("certificate for %s cannot be read: %w", c.cert.Email, parseErr)
+			}
+			continue
+		}
+		if validityErr := certificateValidityError(leaf, now); validityErr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("certificate for %s: %w", c.cert.Email, validityErr)
+			}
+			continue
+		}
+		return c.cert, c.pem, nil
+	}
+	return nil, "", firstErr
+}
+
 // CacheSenderCert stores or updates a sender's public certificate from a signed message
 func (s *Store) CacheSenderCert(email, certPEM string) error {
 	// Parse the PEM to extract metadata
@@ -346,16 +403,16 @@ func (s *Store) GetSenderCertPEMs(emails []string) (map[string]string, error) {
 	now := time.Now()
 	for _, email := range emails {
 		var certPEM string
-		var notAfter time.Time
+		var notBefore, notAfter time.Time
 		err := s.db.QueryRow(`
-			SELECT cert_pem, not_after FROM smime_sender_certs
-			WHERE email = ? ORDER BY last_seen_at DESC LIMIT 1`, email,
-		).Scan(&certPEM, &notAfter)
+			SELECT cert_pem, not_before, not_after FROM smime_sender_certs
+			WHERE LOWER(email) = LOWER(?) ORDER BY last_seen_at DESC LIMIT 1`, email,
+		).Scan(&certPEM, &notBefore, &notAfter)
 		if err != nil {
 			continue
 		}
-		if now.After(notAfter) {
-			continue // Skip expired certs
+		if now.Before(notBefore) || now.After(notAfter) {
+			continue // Skip certificates outside their validity window
 		}
 		result[email] = certPEM
 	}

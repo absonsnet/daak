@@ -258,6 +258,68 @@ func (s *Store) GetDefaultKey(accountID string) (*Key, string, error) {
 	return key, publicKeyArmored, nil
 }
 
+// senderKey resolves the key to sign or encrypt-to-self with for a
+// sender identity: the identity-specific key when it is usable, else
+// the account default when that is. It fails closed when neither is
+// usable — no key configured, or every candidate expired or revoked —
+// so callers never fall back to sending unsigned or unencrypted
+// (upstream #539 item 5). Both the stored expiry and the parsed key
+// itself are checked.
+func (s *Store) senderKey(accountID, fromEmail string) (*Key, string, error) {
+	type candidate struct {
+		key     *Key
+		armored string
+	}
+	var candidates []candidate
+	seen := map[string]bool{}
+	add := func(key *Key, armored string) {
+		if key != nil && !seen[key.ID] {
+			seen[key.ID] = true
+			candidates = append(candidates, candidate{key, armored})
+		}
+	}
+	if fromEmail != "" {
+		key, armored, err := s.GetKeyByEmail(accountID, fromEmail)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to look up PGP key for %s: %w", fromEmail, err)
+		}
+		add(key, armored)
+	}
+	key, armored, err := s.GetDefaultKey(accountID)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, "", fmt.Errorf("failed to look up default PGP key: %w", err)
+	}
+	add(key, armored)
+
+	if len(candidates) == 0 {
+		return nil, "", fmt.Errorf("no PGP key is configured for this account")
+	}
+	var firstErr error
+	for _, c := range candidates {
+		if c.key.IsExpired {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("PGP key for %s has expired", c.key.Email)
+			}
+			continue
+		}
+		entities, parseErr := ParseArmoredKey(c.armored)
+		if parseErr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("PGP key for %s cannot be read: %w", c.key.Email, parseErr)
+			}
+			continue
+		}
+		if usabilityErr := entityUsabilityError(entities[0]); usabilityErr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("PGP key for %s: %w", c.key.Email, usabilityErr)
+			}
+			continue
+		}
+		return c.key, c.armored, nil
+	}
+	return nil, "", firstErr
+}
+
 // CacheSenderKey stores or updates a sender's public key from a signed message
 func (s *Store) CacheSenderKey(email, armoredPublicKey, source string) error {
 	entities, err := ParseArmoredKey(armoredPublicKey)
@@ -370,7 +432,7 @@ func (s *Store) GetSenderKeyArmoreds(emails []string) (map[string]string, error)
 		var expiresAtKey sql.NullTime
 		err := s.db.QueryRow(`
 			SELECT public_key_armored, expires_at_key FROM pgp_sender_keys
-			WHERE email = ? ORDER BY last_seen_at DESC LIMIT 1`, email,
+			WHERE LOWER(email) = LOWER(?) ORDER BY last_seen_at DESC LIMIT 1`, email,
 		).Scan(&armored, &expiresAtKey)
 		if err != nil {
 			continue

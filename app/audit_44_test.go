@@ -15,8 +15,10 @@ import (
 // TestPGPSignsWhenSMIMEUnavailable (fourth-audit finding 44): the
 // S/MIME toggle on with no S/MIME certificate used to mean "signed by
 // neither" — S/MIME did not apply (no cert) and PGP was skipped because
-// the toggle was set. PGP is now gated on whether S/MIME actually
-// applied, so the same send is PGP-signed.
+// the toggle was set. When both kinds were requested, the kind that
+// works now applies, so the same send is PGP-signed. When only S/MIME
+// was requested, the send fails instead of going out unsigned
+// (upstream #539 item 5).
 func TestPGPSignsWhenSMIMEUnavailable(t *testing.T) {
 	h := newSendQueueTestHarness(t)
 
@@ -79,17 +81,14 @@ func TestPGPSignsWhenSMIMEUnavailable(t *testing.T) {
 		t.Errorf("sent mail has an S/MIME signature, want none (no certificate)")
 	}
 
-	// Control: same send without the PGP request stays unsigned.
+	// Control: S/MIME alone requested, with no certificate, fails
+	// closed — nothing is sent unsigned.
 	h.sent = nil
 	msg.PGPSignMessage = false
-	if _, err, _ := h.svc.ops.sendMessageWithHook(context.Background(), "acc-1", msg, nil, nil); err != nil {
-		t.Fatalf("sendMessageWithHook (control): %v", err)
+	if _, err, _ := h.svc.ops.sendMessageWithHook(context.Background(), "acc-1", msg, nil, nil); err == nil {
+		t.Fatalf("sendMessageWithHook (control) succeeded, want S/MIME signing failure")
 	}
-	if len(h.sent) != 1 {
-		t.Fatalf("sent = %d, want 1", len(h.sent))
-	}
-	raw = strings.ToLower(string(h.sent[0]))
-	if strings.Contains(raw, "pgp-signature") || strings.Contains(raw, "pkcs7-signature") {
-		t.Errorf("control send unexpectedly signed")
+	if len(h.sent) != 0 {
+		t.Fatalf("sent = %d, want 0 (nothing sent unsigned)", len(h.sent))
 	}
 }

@@ -395,7 +395,8 @@ func (ops *composeOps) saveToSentFolder(ctx context.Context, accountID string, a
 // hasSMIMECertificate returns whether the account has a valid default S/MIME certificate.
 func (ops *composeOps) hasSMIMECertificate(accountID string) bool {
 	cert, _, err := ops.smimeStore.GetDefaultCertificate(accountID)
-	return err == nil && cert != nil && !cert.IsExpired
+	now := time.Now()
+	return err == nil && cert != nil && !now.Before(cert.NotBefore) && !now.After(cert.NotAfter)
 }
 
 // hasPGPKey returns whether the account has a valid default PGP key.
@@ -404,52 +405,171 @@ func (ops *composeOps) hasPGPKey(accountID string) bool {
 	return err == nil && key != nil && !key.IsExpired
 }
 
-// shouldSignMessage determines whether a message should be S/MIME signed.
-func (ops *composeOps) shouldSignMessage(accountID string, perMessageOverride bool) bool {
-	if perMessageOverride {
-		return ops.hasSMIMECertificate(accountID)
-	}
-	policy, err := ops.smimeStore.GetSignPolicy(accountID)
-	if err != nil || policy != "always" {
-		return false
-	}
-	return ops.hasSMIMECertificate(accountID)
+// sendSecurityRequest is the signing/encryption the user asked for on
+// one message: a per-message toggle, or an account policy of "always"
+// (a standing request). Either source counts — an "always" policy with
+// no usable certificate or key must fail the send exactly like a
+// toggle does, never send in plaintext behind the user's back
+// (upstream #539 item 5, ABSONS Technologies policy decision).
+type sendSecurityRequest struct {
+	smimeSign    bool
+	smimeEncrypt bool
+	pgpSign      bool
+	pgpEncrypt   bool
 }
 
-// shouldEncryptMessage determines whether a message should be S/MIME encrypted.
-func (ops *composeOps) shouldEncryptMessage(accountID string, perMessageOverride bool) bool {
-	if perMessageOverride {
-		return ops.hasSMIMECertificate(accountID)
-	}
-	policy, err := ops.smimeStore.GetEncryptPolicy(accountID)
-	if err != nil || policy != "always" {
-		return false
-	}
-	return ops.hasSMIMECertificate(accountID)
+func (r sendSecurityRequest) any() bool {
+	return r.smimeSign || r.smimeEncrypt || r.pgpSign || r.pgpEncrypt
 }
 
-// shouldPGPSignMessage determines whether a message should be PGP signed.
-func (ops *composeOps) shouldPGPSignMessage(accountID string, perMessageOverride bool) bool {
-	if perMessageOverride {
-		return ops.hasPGPKey(accountID)
+// requestedSendSecurity resolves the toggles and account policies for
+// a message. A policy that cannot be read, or holds an unknown value,
+// fails closed: Daak cannot prove the user did not ask for signing or
+// encryption, so it must not send without it.
+func (ops *composeOps) requestedSendSecurity(accountID string, msg smtp.ComposeMessage) (sendSecurityRequest, error) {
+	var req sendSecurityRequest
+	policy := func(name string, get func(string) (string, error)) (bool, error) {
+		if get == nil {
+			return false, fmt.Errorf("could not check the %s setting; message not sent", name)
+		}
+		value, err := get(accountID)
+		if err != nil {
+			return false, fmt.Errorf("could not check the %s setting; message not sent: %w", name, err)
+		}
+		switch value {
+		case "always":
+			return true, nil
+		case "never", "":
+			return false, nil
+		default:
+			return false, fmt.Errorf("unknown %s setting %q; message not sent", name, value)
+		}
 	}
-	policy, err := ops.pgpStore.GetSignPolicy(accountID)
-	if err != nil || policy != "always" {
-		return false
+	var smimeSignPolicy, smimeEncryptPolicy, pgpSignPolicy, pgpEncryptPolicy func(string) (string, error)
+	if ops.smimeStore != nil {
+		smimeSignPolicy = ops.smimeStore.GetSignPolicy
+		smimeEncryptPolicy = ops.smimeStore.GetEncryptPolicy
 	}
-	return ops.hasPGPKey(accountID)
+	if ops.pgpStore != nil {
+		pgpSignPolicy = ops.pgpStore.GetSignPolicy
+		pgpEncryptPolicy = ops.pgpStore.GetEncryptPolicy
+	}
+	var err error
+	if req.smimeSign, err = policy("S/MIME signing", smimeSignPolicy); err != nil {
+		return req, err
+	}
+	req.smimeSign = req.smimeSign || msg.SignMessage
+	if req.smimeEncrypt, err = policy("S/MIME encryption", smimeEncryptPolicy); err != nil {
+		return req, err
+	}
+	req.smimeEncrypt = req.smimeEncrypt || msg.EncryptMessage
+	if req.pgpSign, err = policy("PGP signing", pgpSignPolicy); err != nil {
+		return req, err
+	}
+	req.pgpSign = req.pgpSign || msg.PGPSignMessage
+	if req.pgpEncrypt, err = policy("PGP encryption", pgpEncryptPolicy); err != nil {
+		return req, err
+	}
+	req.pgpEncrypt = req.pgpEncrypt || msg.PGPEncryptMessage
+	return req, nil
 }
 
-// shouldPGPEncryptMessage determines whether a message should be PGP encrypted.
-func (ops *composeOps) shouldPGPEncryptMessage(accountID string, perMessageOverride bool) bool {
-	if perMessageOverride {
-		return ops.hasPGPKey(accountID)
+// applySendSecurity signs, then encrypts, a built message exactly as
+// requested, or returns a clear error and no bytes to send. Signing
+// and encryption are each mutually exclusive between S/MIME and PGP
+// (the composer's toggles are, and a message is never signed or
+// encrypted twice): when both kinds were requested — both toggles set
+// on a restored draft, or both policies "always" — S/MIME is tried
+// first and PGP second, preserving the fourth-audit finding 44
+// behaviour that such a message is still signed/encrypted by the
+// kind that works. When only one kind was requested, that kind must
+// succeed: substituting the other, or sending in plaintext, would
+// not be what the user asked for.
+func (ops *composeOps) applySendSecurity(accountID string, msg smtp.ComposeMessage, rawMsg []byte) ([]byte, error) {
+	req, err := ops.requestedSendSecurity(accountID, msg)
+	if err != nil {
+		return nil, err
 	}
-	policy, err := ops.pgpStore.GetEncryptPolicy(accountID)
-	if err != nil || policy != "always" {
-		return false
+	if !req.any() {
+		return rawMsg, nil
 	}
-	return ops.hasPGPKey(accountID)
+	fromEmail := msg.From.Address
+	log := logging.WithComponent("composeOps")
+
+	// Signing first, then encryption (sign-then-encrypt, RFC 5751),
+	// whichever kind applies to each operation.
+	if req.smimeSign || req.pgpSign {
+		signed, signErr := ops.applySecurityOperation("signing", req.smimeSign, req.pgpSign,
+			func() ([]byte, error) {
+				if ops.smimeSigner == nil {
+					return nil, fmt.Errorf("S/MIME signer is not available")
+				}
+				return ops.smimeSigner.SignMessage(accountID, fromEmail, rawMsg)
+			},
+			func() ([]byte, error) {
+				if ops.pgpSigner == nil {
+					return nil, fmt.Errorf("PGP signer is not available")
+				}
+				return ops.pgpSigner.SignMessage(accountID, fromEmail, rawMsg)
+			})
+		if signErr != nil {
+			return nil, signErr
+		}
+		rawMsg = signed
+		log.Info().Str("accountID", accountID).Msg("Message signed as requested")
+	}
+	if req.smimeEncrypt || req.pgpEncrypt {
+		encrypted, encErr := ops.applySecurityOperation("encryption", req.smimeEncrypt, req.pgpEncrypt,
+			func() ([]byte, error) {
+				if ops.smimeEncryptor == nil {
+					return nil, fmt.Errorf("S/MIME encryptor is not available")
+				}
+				return ops.smimeEncryptor.EncryptMessage(accountID, fromEmail, msg.AllRecipients(), rawMsg)
+			},
+			func() ([]byte, error) {
+				if ops.pgpEncryptor == nil {
+					return nil, fmt.Errorf("PGP encryptor is not available")
+				}
+				return ops.pgpEncryptor.EncryptMessage(accountID, fromEmail, msg.AllRecipients(), rawMsg)
+			})
+		if encErr != nil {
+			return nil, encErr
+		}
+		rawMsg = encrypted
+		log.Info().Str("accountID", accountID).Msg("Message encrypted as requested")
+	}
+	return rawMsg, nil
+}
+
+// applySecurityOperation runs one requested operation (signing or
+// encryption) with the requested kind(s). operation is "signing" or
+// "encryption", used in the user-visible error. The error always
+// states the message was not sent, so the composer, the Outbox and
+// the queue retry policy can all recognise a configuration failure
+// the user must fix, not a transient send failure.
+func (ops *composeOps) applySecurityOperation(operation string, smimeRequested, pgpRequested bool, smimeOp, pgpOp func() ([]byte, error)) ([]byte, error) {
+	var smimeErr error
+	if smimeRequested {
+		out, err := smimeOp()
+		if err == nil {
+			return out, nil
+		}
+		smimeErr = err
+		if !pgpRequested {
+			return nil, fmt.Errorf("S/MIME %s failed; message not sent: %w", operation, err)
+		}
+	}
+	if pgpRequested {
+		out, err := pgpOp()
+		if err == nil {
+			return out, nil
+		}
+		if smimeErr != nil {
+			return nil, fmt.Errorf("S/MIME %s failed (%v) and PGP %s also failed; message not sent: %w", operation, smimeErr, operation, err)
+		}
+		return nil, fmt.Errorf("PGP %s failed; message not sent: %w", operation, err)
+	}
+	return nil, fmt.Errorf("%s was requested but no method is available; message not sent", operation)
 }
 
 // smtpClientConfig builds the SMTP client config for an account: host,
@@ -632,56 +752,15 @@ func (ops *composeOps) sendMessageWithHook(ctx context.Context, accountID string
 		return nil, fmt.Errorf("failed to build message: %w", err), nil
 	}
 
-	fromEmail := msg.From.Address
-
-	// S/MIME signing (if configured for this account/message). The
-	// booleans below record what ACTUALLY happened — the PGP gates
-	// read them, not the per-message toggles (fourth-audit finding
-	// 44): shouldSignMessage can return false even with SignMessage
-	// set (no S/MIME certificate), and true with it unset (policy
-	// "always"). Gating PGP on the toggle double-signed in the
-	// second case and signed with neither in the first.
-	smimeSigned := false
-	if ops.shouldSignMessage(accountID, msg.SignMessage) {
-		signedMsg, signErr := ops.smimeSigner.SignMessage(accountID, fromEmail, rawMsg)
-		if signErr != nil {
-			return nil, fmt.Errorf("failed to sign message: %w", signErr), nil
-		}
-		rawMsg = signedMsg
-		smimeSigned = true
-		log.Info().Str("accountID", accountID).Msg("Message signed with S/MIME")
-	}
-
-	// S/MIME encryption (if configured) — sign-then-encrypt per RFC 5751
-	smimeEncrypted := false
-	if ops.shouldEncryptMessage(accountID, msg.EncryptMessage) {
-		encryptedMsg, encErr := ops.smimeEncryptor.EncryptMessage(accountID, fromEmail, msg.AllRecipients(), rawMsg)
-		if encErr != nil {
-			return nil, fmt.Errorf("failed to encrypt message: %w", encErr), nil
-		}
-		rawMsg = encryptedMsg
-		smimeEncrypted = true
-		log.Info().Str("accountID", accountID).Msg("Message encrypted with S/MIME")
-	}
-
-	// PGP signing (mutually exclusive with S/MIME — only if S/MIME sign was not actually applied)
-	if !smimeSigned && ops.shouldPGPSignMessage(accountID, msg.PGPSignMessage) {
-		signedMsg, signErr := ops.pgpSigner.SignMessage(accountID, fromEmail, rawMsg)
-		if signErr != nil {
-			return nil, fmt.Errorf("failed to PGP sign message: %w", signErr), nil
-		}
-		rawMsg = signedMsg
-		log.Info().Str("accountID", accountID).Msg("Message signed with PGP")
-	}
-
-	// PGP encryption (mutually exclusive with S/MIME — only if S/MIME encrypt was not actually applied)
-	if !smimeEncrypted && ops.shouldPGPEncryptMessage(accountID, msg.PGPEncryptMessage) {
-		encryptedMsg, encErr := ops.pgpEncryptor.EncryptMessage(accountID, fromEmail, msg.AllRecipients(), rawMsg)
-		if encErr != nil {
-			return nil, fmt.Errorf("failed to PGP encrypt message: %w", encErr), nil
-		}
-		rawMsg = encryptedMsg
-		log.Info().Str("accountID", accountID).Msg("Message encrypted with PGP")
+	// Apply the requested signing/encryption, failing closed: if the
+	// user asked for either — toggle or "always" policy — and it
+	// cannot be done, the send fails here and nothing is transmitted
+	// in plaintext (upstream #539 item 5). The draft, when one was
+	// passed in, is only deleted after a successful send below, so
+	// the message survives the failure for the user to fix and retry.
+	rawMsg, err = ops.applySendSecurity(accountID, msg, rawMsg)
+	if err != nil {
+		return nil, err, nil
 	}
 
 	recipients := msg.AllRecipients()

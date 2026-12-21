@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	extmailmergebe "github.com/absonsnet/daak/extensions/mail-merge/backend"
 	"github.com/absonsnet/daak/internal/contact"
@@ -118,32 +119,38 @@ func (s *mailMergeMessageSigner) SigningKind(accountID, fromEmail string) string
 }
 
 // DefaultSign reports whether the account's composer would sign a new
-// message by default: the sign policy for the resolved kind is
-// "always" (the same rule Composer.svelte applies on identity load).
+// message by default: either sign policy is "always". Composer.svelte
+// enables the S/MIME toggle when its policy is "always", else the PGP
+// toggle when its policy is — so an "always" policy for the kind that
+// is not resolved first still means sign by default, and reporting
+// false would let a merge run send unsigned against that standing
+// request. It is reported even when no signing identity is usable, so
+// the dialog defaults signing on and the run pre-flight fails closed
+// instead of silently sending unsigned (upstream #539 item 5); the
+// user can still turn signing off explicitly for the run.
 func (s *mailMergeMessageSigner) DefaultSign(accountID, fromEmail string) bool {
-	switch s.SigningKind(accountID, fromEmail) {
-	case "smime":
-		policy, err := s.ops.smimeStore.GetSignPolicy(accountID)
-		return err == nil && policy == "always"
-	case "pgp":
-		policy, err := s.ops.pgpStore.GetSignPolicy(accountID)
-		return err == nil && policy == "always"
-	default:
-		return false
+	if policy, err := s.ops.smimeStore.GetSignPolicy(accountID); err == nil && policy == "always" {
+		return true
 	}
+	policy, err := s.ops.pgpStore.GetSignPolicy(accountID)
+	return err == nil && policy == "always"
 }
 
 // hasValidSMIMECert reports whether the account has a valid
 // (non-expired) S/MIME certificate for the sender identity, else the
 // account default.
 func (s *mailMergeMessageSigner) hasValidSMIMECert(accountID, fromEmail string) bool {
+	now := time.Now()
+	usable := func(notBefore, notAfter time.Time) bool {
+		return !now.Before(notBefore) && !now.After(notAfter)
+	}
 	if fromEmail != "" {
-		if cert, _, err := s.ops.smimeStore.GetCertificateByEmail(accountID, fromEmail); err == nil && cert != nil && !cert.IsExpired {
+		if cert, _, err := s.ops.smimeStore.GetCertificateByEmail(accountID, fromEmail); err == nil && cert != nil && usable(cert.NotBefore, cert.NotAfter) {
 			return true
 		}
 	}
 	cert, _, err := s.ops.smimeStore.GetDefaultCertificate(accountID)
-	return err == nil && cert != nil && !cert.IsExpired
+	return err == nil && cert != nil && usable(cert.NotBefore, cert.NotAfter)
 }
 
 // hasValidPGPKey reports whether the account has a valid

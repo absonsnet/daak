@@ -1494,13 +1494,20 @@
       const message = err instanceof Error ? err.message : String(err)
       addToast({
         type: 'error',
+        // Signing/encryption was requested but could not be done:
+        // the backend refused to send in plaintext and nothing was
+        // queued. Show its clear reason; the composer stays open
+        // with the text intact so the user can fix the certificate
+        // or key, or turn signing/encryption off, and send again.
         message: message.includes('already queued for send')
           ? $_('composer.alreadyQueuedForSend')
           : message.includes('could not be notified')
             ? $_('composer.queuedButToastUnavailable')
-            : message.includes('draft encryption failed')
-              ? $_('composer.draftEncryptionFailed')
-              : $_('composer.failedToSend'),
+            : message.includes('message not sent')
+              ? $_('composer.sendSecurityFailed', { values: { error: message } })
+              : message.includes('draft encryption failed')
+                ? $_('composer.draftEncryptionFailed')
+                : $_('composer.failedToSend'),
       })
     } finally {
       sending = false
