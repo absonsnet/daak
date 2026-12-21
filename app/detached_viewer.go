@@ -1579,23 +1579,17 @@ func (v *ViewerApp) SendReadReceipt(accountID, messageID string) error {
 		return fmt.Errorf("failed to build MDN: %w", err)
 	}
 
-	smtpConfig, err := v.composeOps.smtpClientConfig(v.ctx, acc)
+	// The envelope recipient is the single validated address from the
+	// receipt request, never the raw sender-controlled header.
+	recipientEmail, err := smtp.MDNRecipient(msg.ReadReceiptTo)
 	if err != nil {
 		return err
 	}
 
-	// smtpClientConfig already resolves password/OAuth credentials, so
-	// send through the normal client path.
-	client := smtp.NewClient(smtpConfig)
-	if err := client.Connect(); err != nil {
-		return fmt.Errorf("failed to connect to SMTP: %w", err)
-	}
-	defer client.Close()
-	if err := client.Login(); err != nil {
-		return fmt.Errorf("failed to authenticate to SMTP: %w", err)
-	}
-	recipientEmail := extractEmailFromHeader(msg.ReadReceiptTo)
-	if err := client.SendMail(fromEmail, []string{recipientEmail}, mdnBytes); err != nil {
+	// Send through the shared compose path so the receipt authenticates
+	// exactly like a normal send — separate SMTP credentials and the
+	// shared-mailbox parent username are honoured, not the IMAP login.
+	if err := v.composeOps.sendRawMessage(v.ctx, accountID, fromEmail, []string{recipientEmail}, mdnBytes); err != nil {
 		log.Error().Err(err).Str("from", fromEmail).Str("to", recipientEmail).Msg("Failed to send read receipt MDN")
 		return fmt.Errorf("failed to send read receipt: %w", err)
 	}
