@@ -20,6 +20,7 @@ import (
 type Verifier struct {
 	store *Store
 	log   zerolog.Logger
+	roots *x509.CertPool // nil means system roots; tests inject their own
 }
 
 // NewVerifier creates a new S/MIME verifier
@@ -260,142 +261,165 @@ func (v *Verifier) verifyOpaqueSigned(raw []byte) (*SignatureResult, []byte) {
 	return result, p7.Content
 }
 
-// verifyPKCS7 verifies a parsed PKCS#7 object and caches the signer cert
+// verifyPKCS7 verifies a parsed PKCS#7 object and caches the signer cert.
+//
+// Two separate questions are answered:
+//   - Is the signature cryptographically valid for the signer certificate
+//     embedded in the message? (pkcs7.Verify — no trust implied.)
+//   - Does that certificate chain to a system trust root? Only then is
+//     the signature reported as trusted (StatusSigned). A valid signature
+//     from a self-signed or otherwise untrusted certificate is reported
+//     as such, never as verified.
 func (v *Verifier) verifyPKCS7(p7 *pkcs7.PKCS7) *SignatureResult {
-	// Try verification against system trust roots
-	err := p7.Verify()
-
-	// Extract signer information regardless of verification result
-	signerEmail, signerName := v.extractSignerInfo(p7)
-
-	if err != nil {
-		// Distinguish between "untrusted CA" and "truly invalid signature"
-		// If we can verify without trust check, the signature is valid but signer is unknown
-		errStr := err.Error()
-
-		// Common certificate verification errors indicate untrusted/expired certs
-		if strings.Contains(errStr, "certificate signed by unknown authority") ||
-			strings.Contains(errStr, "x509: certificate") {
-			// Try to determine if cert is expired
-			if v.isSignerCertExpired(p7) {
-				v.cacheSenderCert(p7, signerEmail)
-				return &SignatureResult{
-					Status:       StatusExpiredCert,
-					SignerEmail:  signerEmail,
-					SignerName:   signerName,
-					ErrorMessage: "signer certificate has expired",
-				}
-			}
-			// Check if the leaf cert is self-signed (Issuer == Subject)
-			v.cacheSenderCert(p7, signerEmail)
-			if v.isSignerCertSelfSigned(p7) {
-				return &SignatureResult{
-					Status:       StatusSelfSigned,
-					SignerEmail:  signerEmail,
-					SignerName:   signerName,
-					ErrorMessage: "self-signed certificate",
-				}
-			}
-			return &SignatureResult{
-				Status:       StatusUnknownSigner,
-				SignerEmail:  signerEmail,
-				SignerName:   signerName,
-				ErrorMessage: fmt.Sprintf("unverified signer: %v", err),
-			}
-		}
-
-		// Truly invalid signature
+	signerCerts := resolveSignerCerts(p7)
+	if len(signerCerts) == 0 {
 		return &SignatureResult{
 			Status:       StatusInvalid,
-			SignerEmail:  signerEmail,
-			SignerName:   signerName,
-			ErrorMessage: fmt.Sprintf("signature verification failed: %v", err),
+			ErrorMessage: "no signer certificate found",
+		}
+	}
+	signerCert := signerCerts[0]
+	signerEmail, signerName := signerIdentity(signerCert)
+
+	// Cryptographic check only: pkcs7.Verify uses an empty trust store,
+	// so it proves the signature matches the embedded signer cert and
+	// says nothing about whether that cert should be trusted.
+	if err := p7.Verify(); err != nil {
+		// A signing time outside the cert validity window is reported by
+		// pkcs7 as a verification error even though the signature itself
+		// is sound. Let the expiry classification below describe it.
+		if !strings.Contains(err.Error(), "outside of certificate validity") {
+			return &SignatureResult{
+				Status:       StatusInvalid,
+				SignerEmail:  signerEmail,
+				SignerName:   signerName,
+				ErrorMessage: fmt.Sprintf("signature verification failed: %v", err),
+			}
 		}
 	}
 
-	// Signature verified successfully — but pkcs7.Verify() trusts certs
-	// embedded in the PKCS7 structure, so a self-signed cert will pass.
-	// Check for self-signed before reporting as fully trusted.
-	v.cacheSenderCert(p7, signerEmail)
-	if v.isSignerCertSelfSigned(p7) {
+	// The signature is sound. Cache the actual signer certificate under
+	// the actual signer identity. Whether certs from untrusted or
+	// self-signed signatures should be cached at all (they are later
+	// offered for encryption) is a separate policy decision; the cache
+	// store records no trust level, so nothing cached here is marked
+	// trusted.
+	v.cacheSenderCert(signerCert, signerEmail)
+
+	now := time.Now()
+	for _, cert := range signerCerts {
+		if now.After(cert.NotAfter) || now.Before(cert.NotBefore) {
+			return &SignatureResult{
+				Status:       StatusExpiredCert,
+				SignerEmail:  signerEmail,
+				SignerName:   signerName,
+				ErrorMessage: "signer certificate has expired or is not yet valid",
+			}
+		}
+	}
+
+	if err := v.verifySignerChains(p7, signerCerts); err == nil {
+		return &SignatureResult{
+			Status:      StatusSigned,
+			SignerEmail: signerEmail,
+			SignerName:  signerName,
+		}
+	} else if isSelfSignedCert(signerCert) {
 		return &SignatureResult{
 			Status:       StatusSelfSigned,
 			SignerEmail:  signerEmail,
 			SignerName:   signerName,
 			ErrorMessage: "self-signed certificate",
 		}
-	}
-	return &SignatureResult{
-		Status:      StatusSigned,
-		SignerEmail: signerEmail,
-		SignerName:  signerName,
+	} else {
+		return &SignatureResult{
+			Status:       StatusUnknownSigner,
+			SignerEmail:  signerEmail,
+			SignerName:   signerName,
+			ErrorMessage: fmt.Sprintf("signer certificate does not chain to a trusted root: %v", err),
+		}
 	}
 }
 
-// extractSignerInfo gets the email and common name from the first signer certificate
-func (v *Verifier) extractSignerInfo(p7 *pkcs7.PKCS7) (email, name string) {
-	if len(p7.Certificates) == 0 {
-		return "", ""
+// resolveSignerCerts returns the embedded certificate for each signer in
+// the PKCS#7 structure, matched by issuer and serial number — the same
+// resolution pkcs7 itself uses to check the signature. Identity and
+// trust decisions must be based on these certificates, not on whichever
+// embedded certificate happens to carry an email address first.
+func resolveSignerCerts(p7 *pkcs7.PKCS7) []*x509.Certificate {
+	var certs []*x509.Certificate
+	for _, signer := range p7.Signers {
+		for _, cert := range p7.Certificates {
+			if cert.SerialNumber.Cmp(signer.IssuerAndSerialNumber.SerialNumber) == 0 &&
+				bytes.Equal(cert.RawIssuer, signer.IssuerAndSerialNumber.IssuerName.FullBytes) {
+				certs = append(certs, cert)
+				break
+			}
+		}
 	}
+	return certs
+}
 
-	// Find the actual signer cert (first cert with EmailAddresses typically)
-	for _, cert := range p7.Certificates {
-		if len(cert.EmailAddresses) > 0 {
-			return cert.EmailAddresses[0], cert.Subject.CommonName
+// signerIdentity extracts the email and common name from the signer cert.
+func signerIdentity(cert *x509.Certificate) (email, name string) {
+	if len(cert.EmailAddresses) > 0 {
+		email = cert.EmailAddresses[0]
+	}
+	return email, cert.Subject.CommonName
+}
+
+// verifySignerChains checks that every signer certificate chains to a
+// trust root, using the other embedded certificates as intermediates.
+func (v *Verifier) verifySignerChains(p7 *pkcs7.PKCS7, signerCerts []*x509.Certificate) error {
+	roots := v.roots
+	if roots == nil {
+		var err error
+		roots, err = x509.SystemCertPool()
+		if err != nil {
+			// Fail closed: with no roots available nothing is trusted.
+			v.log.Warn().Err(err).Msg("Failed to load system certificate pool; treating S/MIME signer as untrusted")
+			roots = x509.NewCertPool()
 		}
 	}
 
-	// Fall back to first certificate's CN
-	return "", p7.Certificates[0].Subject.CommonName
-}
-
-// isSignerCertExpired checks if any signer certificate in the PKCS#7 is expired
-func (v *Verifier) isSignerCertExpired(p7 *pkcs7.PKCS7) bool {
-	now := time.Now()
+	intermediates := x509.NewCertPool()
 	for _, cert := range p7.Certificates {
-		if !cert.IsCA && now.After(cert.NotAfter) {
-			return true
+		intermediates.AddCert(cert)
+	}
+
+	for _, cert := range signerCerts {
+		if _, err := cert.Verify(x509.VerifyOptions{
+			Roots:         roots,
+			Intermediates: intermediates,
+			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection},
+		}); err != nil {
+			return err
 		}
 	}
-	return false
+	return nil
 }
 
-// isSignerCertSelfSigned checks if the leaf signer certificate is self-signed
-func (v *Verifier) isSignerCertSelfSigned(p7 *pkcs7.PKCS7) bool {
-	for _, cert := range p7.Certificates {
-		if !cert.IsCA {
-			return bytes.Equal(cert.RawIssuer, cert.RawSubject)
-		}
-	}
-	if len(p7.Certificates) > 0 {
-		c := p7.Certificates[0]
-		return bytes.Equal(c.RawIssuer, c.RawSubject)
-	}
-	return false
+// isSelfSignedCert reports whether the certificate is genuinely
+// self-signed (issuer equals subject and the signature checks out
+// against its own key), as opposed to merely claiming to be.
+func isSelfSignedCert(cert *x509.Certificate) bool {
+	// CheckSignatureFrom would also demand CA basic constraints, which
+	// self-signed end-entity S/MIME certs often lack; check the
+	// signature directly instead.
+	return bytes.Equal(cert.RawIssuer, cert.RawSubject) &&
+		cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
 }
 
-// cacheSenderCert stores the signer's leaf certificate for future reference
-func (v *Verifier) cacheSenderCert(p7 *pkcs7.PKCS7, email string) {
-	if email == "" || len(p7.Certificates) == 0 {
+// cacheSenderCert stores the signer's certificate for future reference,
+// keyed by the signer's own email address.
+func (v *Verifier) cacheSenderCert(cert *x509.Certificate, email string) {
+	if v.store == nil || email == "" || cert == nil {
 		return
 	}
 
-	// Find the leaf (non-CA) certificate
-	var leafCert *x509.Certificate
-	for _, cert := range p7.Certificates {
-		if !cert.IsCA {
-			leafCert = cert
-			break
-		}
-	}
-	if leafCert == nil {
-		leafCert = p7.Certificates[0]
-	}
-
-	// Encode to PEM
 	certPEM := pem.EncodeToMemory(&pem.Block{
 		Type:  "CERTIFICATE",
-		Bytes: leafCert.Raw,
+		Bytes: cert.Raw,
 	})
 
 	if err := v.store.CacheSenderCert(email, string(certPEM)); err != nil {
