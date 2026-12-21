@@ -1009,3 +1009,83 @@ func TestMigrationV58_PGPKeysPerAccount(t *testing.T) {
 		t.Errorf("rows for surviving account = %d, %v; want the key kept", n, err)
 	}
 }
+
+// TestMigrationV59_CertificateTrustHostScoped verifies the upgrade path for
+// certificate trust scoping: acceptances recorded before the migration keep
+// the host they were accepted for (normalised), a host-less row is carried
+// across unchanged (it matches no host, so the user is asked once more),
+// and the same certificate can afterwards be accepted for a second host
+// while a duplicate (fingerprint, host) pair is still rejected.
+func TestMigrationV59_CertificateTrustHostScoped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	// Bring the database to the pre-59 schema, as an existing install has it.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS migrations (
+		version INTEGER PRIMARY KEY,
+		applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations {
+		if m.Version < 59 {
+			if err := db.applyMigration(m); err != nil {
+				t.Fatalf("apply migration %d: %v", m.Version, err)
+			}
+		}
+	}
+
+	// Legacy acceptances: one with an unnormalised host, one with no host.
+	for _, row := range []struct{ id, fp, host string }{
+		{"1", "fp-one", "IMAP.Example.COM."},
+		{"2", "fp-two", ""},
+	} {
+		if _, err := db.Exec(
+			`INSERT INTO trusted_certificates (id, fingerprint, host, subject, issuer) VALUES (?, ?, ?, 's', 'i')`,
+			row.id, row.fp, row.host,
+		); err != nil {
+			t.Fatalf("insert legacy row %s: %v", row.id, err)
+		}
+	}
+	// Pre-59, the same fingerprint could not be accepted for a second host.
+	if _, err := db.Exec(
+		`INSERT INTO trusted_certificates (id, fingerprint, host, subject, issuer) VALUES ('3', 'fp-one', 'smtp.example.com', 's', 'i')`,
+	); err == nil {
+		t.Fatal("pre-59 schema should reject a second host for one fingerprint")
+	}
+
+	if err := db.Migrate(); err != nil {
+		t.Fatalf("Migrate to 59: %v", err)
+	}
+
+	var host string
+	if err := db.QueryRow(`SELECT host FROM trusted_certificates WHERE fingerprint = 'fp-one'`).Scan(&host); err != nil {
+		t.Fatal(err)
+	}
+	if host != "imap.example.com" {
+		t.Fatalf("legacy host = %q, want normalised imap.example.com", host)
+	}
+	if err := db.QueryRow(`SELECT host FROM trusted_certificates WHERE fingerprint = 'fp-two'`).Scan(&host); err != nil {
+		t.Fatal(err)
+	}
+	if host != "" {
+		t.Fatalf("host-less legacy row host = %q, want empty (matches no host)", host)
+	}
+
+	// The same certificate can now be accepted for a second host...
+	if _, err := db.Exec(
+		`INSERT INTO trusted_certificates (id, fingerprint, host, subject, issuer) VALUES ('3', 'fp-one', 'smtp.example.com', 's', 'i')`,
+	); err != nil {
+		t.Fatalf("second host for same fingerprint should be allowed: %v", err)
+	}
+	// ...but not twice for the same host.
+	if _, err := db.Exec(
+		`INSERT INTO trusted_certificates (id, fingerprint, host, subject, issuer) VALUES ('4', 'fp-one', 'imap.example.com', 's', 'i')`,
+	); err == nil {
+		t.Fatal("duplicate (fingerprint, host) should be rejected")
+	}
+}

@@ -4,6 +4,10 @@ import "fmt"
 
 // CertificateInfo holds display-friendly certificate details
 type CertificateInfo struct {
+	// Host is the server host that presented the certificate (or, for a
+	// stored acceptance, the host it was accepted for). Trust is scoped to
+	// this host; the frontend passes it back when the user accepts.
+	Host        string   `json:"host,omitempty"`
 	Subject     string   `json:"subject"`
 	Issuer      string   `json:"issuer"`
 	Fingerprint string   `json:"fingerprint"`

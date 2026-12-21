@@ -1,63 +1,70 @@
 package certificate
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"fmt"
+	"net"
+	"net/http"
 	"strings"
 	"time"
 )
 
-// BuildTLSConfig returns a tls.Config that verifies certificates against
-// the system CA pool first, then the trusted certificate store, and returns
-// a CertificateError if the certificate is still untrusted.
+// systemCertPool loads the root pool used for CA verification. It is a
+// variable so tests can substitute a pool holding a test CA.
+var systemCertPool = x509.SystemCertPool
+
+// BuildTLSConfig returns a tls.Config that verifies certificates for one
+// fixed host against the system CA pool first, then the trusted
+// certificate store (scoped to that host), and returns a structured
+// *Error if the certificate is still untrusted. Used for IMAP and SMTP,
+// where the host is known when the config is built. The host may be an IP
+// literal: verification then checks the certificate's IP SANs.
 func BuildTLSConfig(host string, store *Store) *tls.Config {
 	return &tls.Config{
+		// Go does not send an IP literal as SNI, but keeping it here lets
+		// session resumption check the certificate against the IP.
 		ServerName:         host,
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, // real verification happens in VerifyPeerCertificate
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return fmt.Errorf("no certificates presented")
 			}
-
-			// Parse the leaf certificate
-			cert, err := x509.ParseCertificate(rawCerts[0])
-			if err != nil {
-				return fmt.Errorf("failed to parse certificate: %w", err)
+			chain := make([]*x509.Certificate, 0, len(rawCerts))
+			for _, raw := range rawCerts {
+				cert, err := x509.ParseCertificate(raw)
+				if err != nil {
+					if len(chain) == 0 {
+						return fmt.Errorf("failed to parse certificate: %w", err)
+					}
+					continue
+				}
+				chain = append(chain, cert)
 			}
-
-			// Try system CA verification first
-			systemErr := verifyWithSystemCAs(cert, host, rawCerts)
-			if systemErr == nil {
-				return nil // System CAs trust this cert
-			}
-
-			// Check our trust store
-			fingerprint := Fingerprint(rawCerts[0])
-			if store != nil && store.IsTrusted(fingerprint) {
-				return nil // We trust this cert
-			}
-
-			// Not trusted - return structured error
-			info := ExtractCertInfo(rawCerts[0], systemErr)
-			return &Error{
-				Info:   info,
-				Reason: info.ErrorReason,
-			}
+			return verifyChain(store, chain, host)
 		},
 	}
 }
 
 // BuildTLSConfigDynamic is the host-agnostic variant of BuildTLSConfig: it
 // verifies each connection against the server name negotiated for THAT
-// connection (read from tls.ConnectionState in VerifyConnection), so a single
-// *tls.Config can back a transport that talks to many hosts. The DAV clients
-// reuse one shared transport across all CardDAV/CalDAV sources (and the auth
-// broker hands out an account-level client before the DAV host is known), so a
-// fixed-host config like BuildTLSConfig won't do. Same trust logic: system CA
-// first, then the trusted-cert fingerprint store, else a structured *Error.
+// connection (read from tls.ConnectionState in VerifyConnection), so a
+// single *tls.Config can back a transport that talks to many hosts.
+//
+// Limitation: ConnectionState.ServerName is the SNI name, which Go leaves
+// empty when the server is addressed by IP literal. With no name there is
+// nothing to verify the certificate against and no host to scope stored
+// trust to, so this config fails closed in that case rather than skipping
+// the name check (an empty DNSName in x509 verification disables it,
+// which would accept any CA-valid certificate for an IP-addressed
+// server). Transports that may talk to IP-literal hosts must use
+// ApplyDynamicTrust, which learns the dialled host and verifies against
+// it, IP literals included. This config remains as the transport's
+// TLSClientConfig for the proxied path, where the dial hook is not used
+// and the SNI name is the target host name.
 func BuildTLSConfigDynamic(store *Store) *tls.Config {
 	return &tls.Config{
 		InsecureSkipVerify: true, // real verification happens in VerifyConnection
@@ -65,29 +72,99 @@ func BuildTLSConfigDynamic(store *Store) *tls.Config {
 			if len(cs.PeerCertificates) == 0 {
 				return fmt.Errorf("no certificates presented")
 			}
-			leaf := cs.PeerCertificates[0]
-
-			systemErr := verifyParsedWithSystemCAs(cs.PeerCertificates, cs.ServerName)
-			if systemErr == nil {
-				return nil
+			if cs.ServerName == "" {
+				info := ExtractCertInfo(cs.PeerCertificates[0].Raw,
+					fmt.Errorf("cannot verify certificate without a server name"))
+				return &Error{Info: info, Reason: info.ErrorReason}
 			}
-
-			fingerprint := Fingerprint(leaf.Raw)
-			if store != nil && store.IsTrusted(fingerprint) {
-				return nil
-			}
-
-			info := ExtractCertInfo(leaf.Raw, systemErr)
-			return &Error{Info: info, Reason: info.ErrorReason}
+			return verifyChain(store, cs.PeerCertificates, cs.ServerName)
 		},
 	}
 }
 
-// verifyParsedWithSystemCAs verifies an already-parsed certificate chain against
-// the system CA pool for the given host. Parsed-cert analog of
-// verifyWithSystemCAs, used by the VerifyConnection-based dynamic config.
-func verifyParsedWithSystemCAs(chain []*x509.Certificate, host string) error {
-	roots, err := x509.SystemCertPool()
+// ApplyDynamicTrust wires host-scoped certificate verification into an
+// http.Transport that talks to many hosts (the shared CardDAV/CalDAV
+// transport). It installs a DialTLSContext that captures the host being
+// dialled -- an IP literal included -- and verifies the presented
+// certificate against that exact host: system CAs first (checking DNS or
+// IP SANs as appropriate), then certificates the user accepted for that
+// host, else a structured *Error. BuildTLSConfigDynamic is also set as
+// the TLSClientConfig for the proxied path, where net/http does not use
+// the dial hook.
+//
+// Any DialContext already on the transport (timeouts, keep-alive) is kept
+// and used for the underlying TCP connection.
+func ApplyDynamicTrust(t *http.Transport, store *Store) {
+	baseDial := t.DialContext
+	if baseDial == nil {
+		dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		baseDial = dialer.DialContext
+	}
+	t.TLSClientConfig = BuildTLSConfigDynamic(store)
+	t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			host = addr
+		}
+		rawConn, err := baseDial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		cfg := &tls.Config{
+			// Go does not send an IP literal as SNI; for a DNS name this
+			// is the SNI name. Either way the closure below verifies
+			// against the dialled host, never against the SNI name, so
+			// IP-literal servers get a real name check.
+			ServerName:         host,
+			InsecureSkipVerify: true, // real verification happens in VerifyConnection
+			NextProtos:         []string{"h2", "http/1.1"},
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 {
+					return fmt.Errorf("no certificates presented")
+				}
+				return verifyChain(store, cs.PeerCertificates, host)
+			},
+		}
+		tlsConn := tls.Client(rawConn, cfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			rawConn.Close()
+			return nil, err
+		}
+		return tlsConn, nil
+	}
+}
+
+// verifyChain is the single trust decision shared by every config above:
+// system CA verification for this host first, then a user acceptance
+// scoped to this host, else a structured *Error carrying the host so the
+// frontend can offer acceptance for exactly that host.
+func verifyChain(store *Store, chain []*x509.Certificate, host string) error {
+	leaf := chain[0]
+
+	systemErr := verifyWithSystemCAs(chain, host)
+	if systemErr == nil {
+		return nil // System CAs trust this cert for this host
+	}
+
+	fingerprint := Fingerprint(leaf.Raw)
+	if store != nil && store.IsTrusted(host, fingerprint) {
+		return nil // The user accepted this cert for this host
+	}
+
+	info := ExtractCertInfo(leaf.Raw, systemErr)
+	info.Host = host
+	return &Error{Info: info, Reason: info.ErrorReason}
+}
+
+// verifyWithSystemCAs verifies a certificate chain against the system CA
+// pool for the given host. The host may be an IP literal, in which case
+// x509 checks the certificate's IP SANs. It must never be called with an
+// empty host: an empty DNSName disables the name check entirely.
+func verifyWithSystemCAs(chain []*x509.Certificate, host string) error {
+	if host == "" {
+		return fmt.Errorf("cannot verify certificate without a server name")
+	}
+	roots, err := systemCertPool()
 	if err != nil {
 		return fmt.Errorf("failed to load system cert pool: %w", err)
 	}
@@ -96,31 +173,6 @@ func verifyParsedWithSystemCAs(chain []*x509.Certificate, host string) error {
 		intermediates.AddCert(c)
 	}
 	_, err = chain[0].Verify(x509.VerifyOptions{
-		Roots:         roots,
-		Intermediates: intermediates,
-		DNSName:       host,
-	})
-	return err
-}
-
-// verifyWithSystemCAs attempts to verify the certificate chain using system CAs
-func verifyWithSystemCAs(cert *x509.Certificate, host string, rawCerts [][]byte) error {
-	roots, err := x509.SystemCertPool()
-	if err != nil {
-		return fmt.Errorf("failed to load system cert pool: %w", err)
-	}
-
-	// Build intermediates pool from the rest of the chain
-	intermediates := x509.NewCertPool()
-	for _, rawCert := range rawCerts[1:] {
-		intermediateCert, err := x509.ParseCertificate(rawCert)
-		if err != nil {
-			continue
-		}
-		intermediates.AddCert(intermediateCert)
-	}
-
-	_, err = cert.Verify(x509.VerifyOptions{
 		Roots:         roots,
 		Intermediates: intermediates,
 		DNSName:       host,
@@ -163,7 +215,7 @@ func ExtractCertInfo(rawCert []byte, verifyErr error) *CertificateInfo {
 		Fingerprint: Fingerprint(rawCert),
 		NotBefore:   cert.NotBefore.Format(time.RFC3339),
 		NotAfter:    cert.NotAfter.Format(time.RFC3339),
-		DNSNames:    cert.DNSNames,
+		DNSNames:    certNames(cert),
 		IsExpired:   time.Now().After(cert.NotAfter),
 		ErrorReason: classifyError(verifyErr),
 	}
@@ -200,9 +252,22 @@ func classifyError(err error) string {
 	case strings.Contains(errStr, "not valid"):
 		return "certificate is not yet valid"
 	case strings.Contains(errStr, "doesn't contain any IP SANs") ||
-		strings.Contains(errStr, "cannot validate certificate"):
+		strings.Contains(errStr, "cannot validate certificate") ||
+		strings.Contains(errStr, "certificate is valid for"):
 		return "certificate name mismatch"
 	default:
 		return errStr
 	}
+}
+
+// certNames lists the names a certificate is valid for: DNS SANs followed
+// by IP SANs, so an IP-addressed server's certificate shows its addresses
+// in the acceptance dialog too.
+func certNames(cert *x509.Certificate) []string {
+	names := make([]string, 0, len(cert.DNSNames)+len(cert.IPAddresses))
+	names = append(names, cert.DNSNames...)
+	for _, ip := range cert.IPAddresses {
+		names = append(names, ip.String())
+	}
+	return names
 }

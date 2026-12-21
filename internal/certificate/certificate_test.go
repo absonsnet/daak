@@ -44,13 +44,14 @@ func openTestStore(t *testing.T) *Store {
 	}
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS trusted_certificates (
 		id TEXT PRIMARY KEY,
-		fingerprint TEXT NOT NULL UNIQUE,
+		fingerprint TEXT NOT NULL,
 		host TEXT NOT NULL,
 		subject TEXT,
 		issuer TEXT,
 		not_before TEXT,
 		not_after TEXT,
-		accepted_at DATETIME
+		accepted_at DATETIME,
+		UNIQUE(fingerprint, host)
 	)`)
 	if err != nil {
 		t.Fatalf("failed to create table: %v", err)
@@ -175,10 +176,13 @@ func TestAcceptSession(t *testing.T) {
 	store := openTestStore(t)
 
 	fp := "aabbccdd11223344aabbccdd11223344aabbccdd11223344aabbccdd11223344"
-	store.AcceptSession(fp)
+	store.AcceptSession("imap.example.com", fp)
 
-	if !store.IsTrusted(fp) {
-		t.Fatal("IsTrusted = false after AcceptSession, want true")
+	if !store.IsTrusted("imap.example.com", fp) {
+		t.Fatal("IsTrusted = false after AcceptSession for that host, want true")
+	}
+	if store.IsTrusted("other.example.com", fp) {
+		t.Fatal("IsTrusted = true for a different host, want false (trust is host-scoped)")
 	}
 }
 
@@ -186,7 +190,7 @@ func TestIsTrustedDefault(t *testing.T) {
 	store := openTestStore(t)
 
 	fp := "0000000000000000000000000000000000000000000000000000000000000000"
-	if store.IsTrusted(fp) {
+	if store.IsTrusted("imap.example.com", fp) {
 		t.Fatal("IsTrusted = true for unknown fingerprint, want false")
 	}
 }
@@ -226,10 +230,27 @@ func TestBuildTLSConfigDynamic(t *testing.T) {
 		t.Fatalf("expected *Error, got %T: %v", err, err)
 	}
 
-	// Trust the fingerprint → now accepted.
-	store.AcceptSession(Fingerprint(der))
+	// Trust the fingerprint for this host → now accepted.
+	store.AcceptSession("test.example.com", Fingerprint(der))
 	if err := cfg.VerifyConnection(cs); err != nil {
 		t.Fatalf("expected store-trusted cert to pass, got %v", err)
+	}
+
+	// The same certificate presented by a different host is not trusted:
+	// acceptance was scoped to test.example.com.
+	other := tls.ConnectionState{
+		ServerName:       "other.example.com",
+		PeerCertificates: []*x509.Certificate{cert},
+	}
+	if err := cfg.VerifyConnection(other); err == nil {
+		t.Fatal("expected error for cert trusted only for a different host")
+	}
+
+	// Empty ServerName (what Go reports for an IP-literal server, since no
+	// SNI is sent) must fail closed, never skip the name check.
+	noName := tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+	if err := cfg.VerifyConnection(noName); err == nil {
+		t.Fatal("expected error for empty ServerName")
 	}
 
 	// Empty chain → error.

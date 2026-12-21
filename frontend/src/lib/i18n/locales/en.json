@@ -1102,7 +1102,8 @@
   },
   "certificate": {
     "title": "Untrusted Certificate",
-    "description": "The server presented a certificate that could not be verified.",
+    "description": "The server presented a certificate that could not be verified. Accepting it trusts it for this server only.",
+    "server": "Server:",
     "subject": "Subject:",
     "issuer": "Issuer:",
     "fingerprint": "Fingerprint:",
