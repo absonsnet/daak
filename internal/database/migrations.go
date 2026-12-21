@@ -1764,4 +1764,40 @@ var migrations = []Migration{
 			CREATE INDEX IF NOT EXISTS idx_pgp_keys_fingerprint ON pgp_keys(fingerprint);
 		`,
 	},
+	{
+		Version: 59,
+		SQL: `
+			-- Certificate trust becomes host-scoped. Until now a certificate
+			-- the user accepted for one server was trusted for every host
+			-- (the lookup ignored the host column, and UNIQUE(fingerprint)
+			-- allowed only one acceptance per certificate). The uniqueness
+			-- becomes UNIQUE(fingerprint, host) so the same certificate can
+			-- be accepted separately for each host it is presented by,
+			-- which SQLite can only do via a table swap. Existing rows keep
+			-- the host recorded when the user accepted, normalised the way
+			-- the store normalises lookups (lower-case, no trailing dot),
+			-- so those acceptances keep working for that host with no
+			-- re-prompt and are simply no longer widened to other hosts.
+			-- A row with no recorded host (host = '') matches no host and
+			-- the user is asked once more for the real host instead of the
+			-- acceptance silently applying everywhere. Nothing references
+			-- trusted_certificates by foreign key.
+			CREATE TABLE trusted_certificates_new (
+				id TEXT PRIMARY KEY,
+				fingerprint TEXT NOT NULL,
+				host TEXT NOT NULL DEFAULT '',
+				subject TEXT NOT NULL,
+				issuer TEXT NOT NULL,
+				not_before DATETIME,
+				not_after DATETIME,
+				accepted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				UNIQUE(fingerprint, host)
+			);
+			INSERT INTO trusted_certificates_new (id, fingerprint, host, subject, issuer, not_before, not_after, accepted_at)
+			SELECT id, fingerprint, LOWER(RTRIM(TRIM(host), '.')), subject, issuer, not_before, not_after, accepted_at
+			FROM trusted_certificates;
+			DROP TABLE trusted_certificates;
+			ALTER TABLE trusted_certificates_new RENAME TO trusted_certificates;
+		`,
+	},
 }

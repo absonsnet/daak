@@ -783,11 +783,12 @@ func (a *App) Startup(ctx context.Context) {
 	// lazy-initializes its stores + per-extension SQLite + API on the first
 	// enabled method call. See extensions/<name>/backend/bridge.go.
 	// Route all WebDAV (CardDAV/CalDAV) traffic through one cert-aware transport
-	// so it honors the same trust-on-first-use certificate store as IMAP/SMTP.
-	// Host-agnostic (verifies per-connection server name) since the transport is
-	// shared across every DAV source host. Installed once, before any sync runs.
+	// so it honours the same trust-on-first-use certificate store as IMAP/SMTP.
+	// The transport is shared across every DAV source host, so verification is
+	// per connection against the host actually dialled -- IP literals included,
+	// which the SNI name alone cannot cover. Installed once, before any sync runs.
 	davTransport := http.DefaultTransport.(*http.Transport).Clone()
-	davTransport.TLSClientConfig = certificate.BuildTLSConfigDynamic(a.certStore)
+	certificate.ApplyDynamicTrust(davTransport, a.certStore)
 	davutil.SetDefaultBaseTransport(davTransport)
 
 	a.authBroker = extauth.NewBroker(a.credStore, a.oauth2Manager, davTransport)

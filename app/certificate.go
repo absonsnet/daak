@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+
 	"github.com/absonsnet/daak/internal/certificate"
 	"github.com/absonsnet/daak/internal/logging"
 )
@@ -9,11 +11,16 @@ import (
 // Certificate Trust API - Exposed to frontend via Wails bindings
 // ============================================================================
 
-// AcceptCertificate accepts a certificate for the given host.
+// AcceptCertificate accepts a certificate for the given host only; the
+// acceptance never applies to any other host.
 // If permanent is true, the certificate is stored in the database.
 // If permanent is false, the certificate is only trusted for the current session.
 func (a *App) AcceptCertificate(host string, info certificate.CertificateInfo, permanent bool) error {
 	log := logging.WithComponent("app.certificate")
+
+	if certificate.NormalizeHost(host) == "" {
+		return fmt.Errorf("cannot accept a certificate without a server host")
+	}
 
 	if permanent {
 		log.Info().
@@ -27,7 +34,7 @@ func (a *App) AcceptCertificate(host string, info certificate.CertificateInfo, p
 		Str("host", host).
 		Str("fingerprint", info.Fingerprint).
 		Msg("Accepting certificate for session")
-	a.certStore.AcceptSession(info.Fingerprint)
+	a.certStore.AcceptSession(host, info.Fingerprint)
 	return nil
 }
 
