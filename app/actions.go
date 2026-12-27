@@ -131,8 +131,9 @@ func (a *App) GetMarkAllCoverage(folderID string, seen bool) (int, error) {
 // MarkWholeFolder marks every message in the folder read (seen=true) or
 // unread (seen=false) on the server, not just the rows inside the sync
 // window. Local rows flip first so the list updates at once; then one
-// UID STORE 1:* on the server; then the folder's counts are refreshed from
-// STATUS so the sidebar badge reflects the server (#458).
+// UID STORE 1:* on the server; then the folder's stored counts are
+// refreshed from STATUS (#458). The sidebar badge itself counts local
+// rows, which the local flip already settled.
 func (a *App) MarkWholeFolder(folderID string, seen bool) error {
 	log := logging.WithComponent("app")
 

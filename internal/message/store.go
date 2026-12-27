@@ -382,68 +382,53 @@ func (s *Store) CountConversationsUnifiedInbox(filter, category, subCategory str
 	return s.CountConversationsUnifiedFolder("inbox", filter, category, subCategory)
 }
 
-// GetUnifiedInboxUnreadCount returns the total unread message count across all inbox folders
-// Uses the cached folder.unread_count values to stay consistent with sidebar folder counts
+// Badge counts (sidebar unified + per-account, OS unread badge) count
+// the local rows the message list can show: unread and not hidden,
+// inside the sync window. They deliberately do NOT read
+// folders.unread_count: that column holds the server's whole-mailbox
+// STATUS UNSEEN, which includes mail older than the sync period, so a
+// Spam folder whose synced list is empty still badged 35 (Dec 27 2026
+// report) and no refresh could clear it. The stored server counts stay
+// for the whole-folder mark coverage check and the "older than your
+// sync period" empty state, which are about the server mailbox; a
+// badge is about the folder as the user sees it.
+
+// GetUnifiedInboxUnreadCount returns the unread message count across
+// all inbox folders of enabled accounts, counting local rows only (see
+// the badge-count note above). This is the OS badge source, so it must
+// agree with the sidebar Inbox badge.
 func (s *Store) GetUnifiedInboxUnreadCount() (int, error) {
-	// First, log individual inbox folders for debugging
-	debugQuery := `
-		SELECT f.id, f.name, f.folder_type, f.unread_count, a.name as account_name, a.enabled
-		FROM folders f
-		INNER JOIN accounts a ON f.account_id = a.id
-		WHERE f.folder_type = 'inbox'
-	`
-	rows, err := s.db.Query(debugQuery)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var folderID, folderName, folderType, accountName string
-			var unreadCount int
-			var enabled bool
-			if err := rows.Scan(&folderID, &folderName, &folderType, &unreadCount, &accountName, &enabled); err == nil {
-				s.log.Debug().
-					Str("folderID", folderID).
-					Str("folderName", folderName).
-					Str("folderType", folderType).
-					Int("unreadCount", unreadCount).
-					Str("accountName", accountName).
-					Bool("enabled", enabled).
-					Msg("Inbox folder for unified count")
-			}
-		}
-	}
-
-	query := `
-		SELECT COALESCE(SUM(f.unread_count), 0)
-		FROM folders f
-		INNER JOIN accounts a ON f.account_id = a.id AND a.enabled = 1
-		WHERE f.folder_type = 'inbox'
-	`
-
 	var count int
-	err = s.db.QueryRow(query).Scan(&count)
+	err := s.db.QueryRow(`
+		SELECT COUNT(*)
+		FROM messages m
+		INNER JOIN folders f ON m.folder_id = f.id AND f.folder_type = 'inbox'
+		INNER JOIN accounts a ON f.account_id = a.id AND a.enabled = 1
+		WHERE m.is_read = 0 AND m.is_hidden = 0
+	`).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count unified inbox unread: %w", err)
 	}
-
-	s.log.Debug().Int("unreadCount", count).Msg("GetUnifiedInboxUnreadCount (sum of folder counts)")
 	return count, nil
 }
 
-// GetUnifiedFolderUnreadCounts returns the unread message count per unified
-// folder type (inbox/starred/sent/drafts/spam/trash) in one call, for the
-// sidebar badges. Folder types use the cached folder.unread_count sums;
-// Starred counts unread starred messages across all folders (there is no
-// starred folder). Outbox is not a message folder — its badge comes from
-// the Mail Merge queue stats instead.
+// GetUnifiedFolderUnreadCounts returns the unread message count per
+// unified folder type (inbox/starred/sent/drafts/spam/trash) in one
+// call, for the sidebar badges. Every type counts local unread rows
+// (see the badge-count note above); Starred is flag-based across all
+// folders, as there is no starred folder. Outbox is not a message
+// folder — its badge comes from the send queue stats instead.
 func (s *Store) GetUnifiedFolderUnreadCounts() (map[string]int, error) {
 	counts := map[string]int{
 		"inbox": 0, "starred": 0, "sent": 0, "drafts": 0, "spam": 0, "trash": 0,
 	}
 	rows, err := s.db.Query(`
-		SELECT f.folder_type, COALESCE(SUM(f.unread_count), 0)
-		FROM folders f
+		SELECT f.folder_type, COUNT(*)
+		FROM messages m
+		INNER JOIN folders f ON m.folder_id = f.id
 		INNER JOIN accounts a ON f.account_id = a.id AND a.enabled = 1
 		WHERE f.folder_type IN ('inbox', 'sent', 'drafts', 'spam', 'trash')
+		  AND m.is_read = 0 AND m.is_hidden = 0
 		GROUP BY f.folder_type
 	`)
 	if err != nil {
@@ -484,6 +469,48 @@ func (s *Store) CountUnreadByFolder(folderID string) (int, error) {
 		return 0, fmt.Errorf("failed to count unread messages: %w", err)
 	}
 	return count, nil
+}
+
+// UnreadCountsByFolderIDs returns the badge count (local unread, not
+// hidden — see the badge-count note above) for each given folder.
+// Every requested ID is present in the result, with 0 when the folder
+// holds no local unread rows, so callers can overwrite a stale badge
+// instead of leaving it in place.
+func (s *Store) UnreadCountsByFolderIDs(folderIDs []string) (map[string]int, error) {
+	counts := make(map[string]int, len(folderIDs))
+	if len(folderIDs) == 0 {
+		return counts, nil
+	}
+	placeholders := make([]string, len(folderIDs))
+	args := make([]any, len(folderIDs))
+	for i, id := range folderIDs {
+		placeholders[i] = "?"
+		args[i] = id
+		counts[id] = 0
+	}
+	rows, err := s.db.Query(
+		`SELECT folder_id, COUNT(*) FROM messages
+		 WHERE folder_id IN (`+strings.Join(placeholders, ",")+`)
+		   AND is_read = 0 AND is_hidden = 0
+		 GROUP BY folder_id`,
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count unread by folder: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var folderID string
+		var count int
+		if err := rows.Scan(&folderID, &count); err != nil {
+			return nil, fmt.Errorf("failed to scan unread by folder: %w", err)
+		}
+		counts[folderID] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read unread by folder: %w", err)
+	}
+	return counts, nil
 }
 
 // CountReadByFolder returns the read message count for a folder
