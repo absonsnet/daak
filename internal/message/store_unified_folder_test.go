@@ -43,8 +43,10 @@ func TestUnifiedFolder_CombinesAcrossAccounts(t *testing.T) {
 			t.Fatalf("seed folder %s: %v", id, err)
 		}
 	}
-	// Folder unread_count values the badge query reads (cached sums).
-	if _, err := db.Exec(`UPDATE folders SET unread_count = 1 WHERE id IN (?, ?)`, inbox1, "sent-2"); err != nil {
+	// Cached server counts must not leak into the badges: seed values
+	// that disagree with the local rows below (badge counts are local
+	// unread rows — see store_badge_counts_test.go).
+	if _, err := db.Exec(`UPDATE folders SET unread_count = 99 WHERE id IN (?, ?)`, inbox1, "sent-2"); err != nil {
 		t.Fatalf("seed unread counts: %v", err)
 	}
 
@@ -117,8 +119,8 @@ func TestUnifiedFolder_CombinesAcrossAccounts(t *testing.T) {
 		t.Fatalf("ListConversationsUnifiedFolder(bogus): expected error, got nil")
 	}
 
-	// Badge counts: folder types read the cached folder sums; starred
-	// counts unread starred messages directly.
+	// Badge counts: local unread rows per folder type; starred counts
+	// unread starred messages across folders.
 	counts, err := s.GetUnifiedFolderUnreadCounts()
 	if err != nil {
 		t.Fatalf("GetUnifiedFolderUnreadCounts: %v", err)

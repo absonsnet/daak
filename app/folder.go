@@ -11,24 +11,58 @@ import (
 // Folder API - Exposed to frontend via Wails bindings
 // ============================================================================
 
-// GetFolders returns all folders for an account
+// overlayBadgeCounts replaces each folder's UnreadCount with the
+// badge count (local unread rows) for the frontend. The stored column
+// holds the server's whole-mailbox UNSEEN, which badged an empty Spam
+// list with 35 (Dec 27 2026 report); TotalCount keeps the server
+// number, which the Empty menu gate and the older-mail empty state
+// still need. See folder_counts.go. A query failure leaves the stored
+// values in place rather than failing the folder list.
+func (a *App) overlayBadgeCounts(folders []*folder.Folder) {
+	if len(folders) == 0 || a.messageStore == nil {
+		return
+	}
+	ids := make([]string, 0, len(folders))
+	for _, f := range folders {
+		if f != nil {
+			ids = append(ids, f.ID)
+		}
+	}
+	counts, err := a.messageStore.UnreadCountsByFolderIDs(ids)
+	if err != nil {
+		log := logging.WithComponent("app")
+		log.Error().Err(err).Msg("Failed to overlay badge counts on folder list")
+		return
+	}
+	for _, f := range folders {
+		if f != nil {
+			f.UnreadCount = counts[f.ID]
+		}
+	}
+}
+
+// GetFolders returns all folders for an account. UnreadCount is the
+// badge count (local unread rows), not the stored server count.
 func (a *App) GetFolders(accountID string) ([]*folder.Folder, error) {
 	folders, err := a.folderStore.List(accountID)
 	if err != nil {
 		return nil, err
 	}
+	a.overlayBadgeCounts(folders)
 
 	// Sort folders (special folders first)
 	folder.SortFolders(folders)
 	return folders, nil
 }
 
-// GetFolderTree returns folders as a tree structure
+// GetFolderTree returns folders as a tree structure. UnreadCount is
+// the badge count (local unread rows), not the stored server count.
 func (a *App) GetFolderTree(accountID string) ([]*folder.FolderTree, error) {
 	folders, err := a.folderStore.List(accountID)
 	if err != nil {
 		return nil, err
 	}
+	a.overlayBadgeCounts(folders)
 
 	// Sort folders (INBOX first, then special folders, then alphabetically)
 	folder.SortFolders(folders)
@@ -168,7 +202,6 @@ func (a *App) SubscribeFolder(accountID, folderID string) error {
 	if dbErr := a.folderStore.UpdateSubscribed(folderID, true); dbErr != nil {
 		log.Warn().Err(dbErr).Msg("Failed to update local subscription cache")
 	}
-
 
 	log.Info().Str("folder", f.Path).Msg("Subscribed to folder")
 	return nil
